@@ -1,0 +1,37 @@
+# Core LLM
+openai
+langchain
+langchain-openai
+langchain-community
+langgraph
+
+# MCP Protocol
+mcp
+
+# Vector Store (RAG)
+chromadb
+langchain-chroma
+
+# Web Search
+tavily-python
+
+# Database
+psycopg2-binary
+sqlalchemy
+
+# Data Analytics
+pandas
+numpy
+plotly
+matplotlib
+scikit-learn
+openpyxl
+
+# Environment
+python-dotenv
+
+# Frontend
+streamlit
+
+# Utilities
+tiktoken
