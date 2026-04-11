@@ -1,0 +1,56 @@
+{
+  "id": "9546c02e",
+  "title": "hello",
+  "created_at": "2026-04-11T20:06:17.223860",
+  "updated_at": "2026-04-11T20:08:30.712222",
+  "messages": [
+    {
+      "role": "user",
+      "content": "hello",
+      "agent": null,
+      "agent_icon": null,
+      "agent_name": null,
+      "chart_path": null,
+      "rerouted": false,
+      "classification_time_ms": 0,
+      "total_time_ms": 0,
+      "timestamp": "2026-04-11T20:06:17.226861"
+    },
+    {
+      "role": "assistant",
+      "content": "Hello! 👋 I'm the General Assistant of STATOUR, the statistical platform of Morocco's Ministry of Tourism.\n\nI can help you with:\n• 📊 Tourism data questions\n• 🔍 Tourism news and research\n• ℹ️ STATOUR platform explanations\n\nHow can I help you?",
+      "agent": "normal",
+      "agent_icon": "🏛️",
+      "agent_name": "🏛️ Assistant Général",
+      "chart_path": null,
+      "rerouted": false,
+      "classification_time_ms": 0.0,
+      "total_time_ms": 0.0,
+      "timestamp": "2026-04-11T20:06:17.229863"
+    },
+    {
+      "role": "user",
+      "content": "can u please create a chart of indians that visited morocco 2024 and comapre it with chinese with the same year",
+      "agent": null,
+      "agent_icon": null,
+      "agent_name": null,
+      "chart_path": null,
+      "rerouted": false,
+      "classification_time_ms": 0,
+      "total_time_ms": 0,
+      "timestamp": "2026-04-11T20:07:26.235943"
+    },
+    {
+      "role": "assistant",
+      "content": "PART 1 — INSIGHT (3 lines max):\nMonthly arrivals from India and China to Morocco in 2024 are compared to show relative volume and seasonality. The table below prints summed monthly totals; the line chart visualizes which nationality had higher arrivals each month and peak months. Use this to identify seasonal patterns and target markets.\n\nPART 2 — CODE:\n\n📋 Results:\ndate_stat_month date_stat_month_name nationalite    total\n0                 1              Janvier       Chine   8460.0\n1                 1              Janvier        Inde   2159.0\n2                 2              Fevrier       Chine   8308.0\n3                 2              Fevrier        Inde   3103.0\n4                 3                 Mars       Chine   9485.0\n5                 3                 Mars        Inde   3080.0\n6                 4                Avril       Chine   8211.0\n7                 4                Avril        Inde   3066.0\n8                 5                  Mai       Chine  10127.0\n9                 5                  Mai        Inde   4384.0\n10                6                 Juin       Chine   7364.0\n11                6                 Juin        Inde   3060.0\n12                7              Juillet       Chine   6585.0\n13                7              Juillet        Inde   2598.0\n14                8                 Aout       Chine   5529.0\n15                8                 Aout        Inde   2035.0\n16                9            Septembre       Chine   8358.0\n17                9            Septembre        Inde   3387.0\n18               10              Octobre       Chine  10992.0\n19               10              Octobre        Inde   3361.0\n20               11             Novembre       Chine  10212.0\n21               11             Novembre        Inde   4300.0\n22               12             Decembre       Chine  12852.0\n23               12             Decembre        Inde   6427.0\n\n📊 Chart: C:/Users/user/Desktop/statour-multiagent/statour-multiagent/charts/chart_20260411_200830_1.html",
+      "agent": "analytics",
+      "agent_icon": "📊",
+      "agent_name": "📊 Analyste de Données",
+      "chart_path": "C:/Users/user/Desktop/statour-multiagent/statour-multiagent/charts/chart_20260411_200830_1.html",
+      "rerouted": false,
+      "classification_time_ms": 1629.0,
+      "total_time_ms": 64473.0,
+      "timestamp": "2026-04-11T20:08:30.712222"
+    }
+  ]
+}

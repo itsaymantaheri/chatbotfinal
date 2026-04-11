@@ -1,0 +1,250 @@
+2026-04-11 17:33:11 │ INFO    │ statour.agent                  │ __init__             │ Assistant Général STATOUR initialized
+2026-04-11 17:47:33 │ ERROR   │ statour.agent                  │ _call_llm            │ Assistant Général STATOUR: LLM call failed: Error code: 400 - {'error': {'message': "Unsupported value: 'temperature' does not support 0.3 with this model. Only the default (1) value is supported.", 'type': 'invalid_request_error', 'param': 'temperature', 'code': 'unsupported_value'}}
+Traceback (most recent call last):
+  File "C:\Users\user\Desktop\statour-multiagent\statour-multiagent\utils\base_agent.py", line 109, in _call_llm
+    )
+      
+  File "C:\Users\user\Desktop\statour-multiagent\venv\Lib\site-packages\openai\_utils\_utils.py", line 286, in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\user\Desktop\statour-multiagent\venv\Lib\site-packages\openai\resources\chat\completions\completions.py", line 1211, in create
+    return self._post(
+           ^^^^^^^^^^^
+  File "C:\Users\user\Desktop\statour-multiagent\venv\Lib\site-packages\openai\_base_client.py", line 1297, in post
+    return cast(ResponseT, self.request(cast_to, opts, stream=stream, stream_cls=stream_cls))
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\user\Desktop\statour-multiagent\venv\Lib\site-packages\openai\_base_client.py", line 1070, in request
+    raise self._make_status_error_from_response(err.response) from None
+openai.BadRequestError: Error code: 400 - {'error': {'message': "Unsupported value: 'temperature' does not support 0.3 with this model. Only the default (1) value is supported.", 'type': 'invalid_request_error', 'param': 'temperature', 'code': 'unsupported_value'}}
+2026-04-11 17:47:33 │ WARNING │ statour.normal                 │ chat                 │ Empty response for: hello
+2026-04-11 17:51:50 │ ERROR   │ statour.agent                  │ _call_llm            │ Assistant Général STATOUR: LLM call failed: Error code: 400 - {'error': {'message': "Unsupported value: 'temperature' does not support 0.3 with this model. Only the default (1) value is supported.", 'type': 'invalid_request_error', 'param': 'temperature', 'code': 'unsupported_value'}}
+Traceback (most recent call last):
+  File "C:\Users\user\Desktop\statour-multiagent\statour-multiagent\utils\base_agent.py", line 109, in _call_llm
+    )
+      
+  File "C:\Users\user\Desktop\statour-multiagent\venv\Lib\site-packages\openai\_utils\_utils.py", line 286, in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\user\Desktop\statour-multiagent\venv\Lib\site-packages\openai\resources\chat\completions\completions.py", line 1211, in create
+    return self._post(
+           ^^^^^^^^^^^
+  File "C:\Users\user\Desktop\statour-multiagent\venv\Lib\site-packages\openai\_base_client.py", line 1297, in post
+    return cast(ResponseT, self.request(cast_to, opts, stream=stream, stream_cls=stream_cls))
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\user\Desktop\statour-multiagent\venv\Lib\site-packages\openai\_base_client.py", line 1070, in request
+    raise self._make_status_error_from_response(err.response) from None
+openai.BadRequestError: Error code: 400 - {'error': {'message': "Unsupported value: 'temperature' does not support 0.3 with this model. Only the default (1) value is supported.", 'type': 'invalid_request_error', 'param': 'temperature', 'code': 'unsupported_value'}}
+2026-04-11 17:51:50 │ WARNING │ statour.normal                 │ chat                 │ Empty response for: hello
+2026-04-11 18:04:05 │ INFO    │ statour.base_agent             │ get_shared_client    │ Shared AzureOpenAI client created (endpoint: https://llm-mtaess.openai.azure.com/)
+2026-04-11 18:04:05 │ INFO    │ statour.base_agent             │ __init__             │ Assistant Général STATOUR initialized (temp=0.3, max_tokens=1024)
+2026-04-11 18:04:05 │ INFO    │ statour.normal                 │ __init__             │ Assistant Général STATOUR ready
+2026-04-11 18:04:05 │ INFO    │ statour.base_agent             │ __init__             │ Chercheur Tourisme STATOUR initialized (temp=0.4, max_tokens=2048)
+2026-04-11 18:04:05 │ INFO    │ statour.researcher             │ __init__             │ Initializing RAG knowledge base...
+2026-04-11 18:04:06 │ INFO    │ statour.rag                    │ _init_chromadb       │ ChromaDB initialized (path: C:\Users\user\Desktop\statour-multiagent\statour-multiagent\knowledge_base\vectorstore)
+2026-04-11 18:04:06 │ DEBUG   │ statour.rag                    │ collection           │ Collection 'statour_knowledge' loaded (84 documents)
+2026-04-11 18:04:06 │ INFO    │ statour.researcher             │ _ensure_vectorstore  │ Vectorstore loaded: 84 chunks
+2026-04-11 18:04:06 │ INFO    │ statour.researcher             │ __init__             │ Initializing web search...
+2026-04-11 18:04:07 │ INFO    │ statour.search                 │ __init__             │ Tavily search client initialized
+2026-04-11 18:04:07 │ INFO    │ statour.researcher             │ __init__             │ Chercheur Tourisme STATOUR ready (RAG=✅, Web=✅)
+2026-04-11 18:04:07 │ INFO    │ statour.analytics              │ __init__             │ Scanning data folder: C:\Users\user\Desktop\statour-multiagent\statour-multiagent\data
+2026-04-11 18:04:12 │ DEBUG   │ statour.analytics              │ _auto_enrich         │ Enriched date column: date_stat
+2026-04-11 18:04:12 │ DEBUG   │ statour.analytics              │ _auto_enrich         │ Created 'total' = mre + tes
+2026-04-11 18:04:12 │ INFO    │ statour.analytics              │ _auto_load_all_data  │   ✅ apf_data.xlsx: 79,700 rows × 15 cols
+2026-04-11 18:04:12 │ INFO    │ statour.search                 │ __init__             │ Tavily search client initialized
+2026-04-11 18:04:12 │ INFO    │ statour.analytics              │ _init_web_search     │ Web search: available
+2026-04-11 18:04:12 │ INFO    │ statour.base_agent             │ __init__             │ Analyste de Données STATOUR initialized (temp=0.1, max_tokens=4096)
+2026-04-11 18:04:12 │ INFO    │ statour.analytics              │ __init__             │ Analyste de Données STATOUR ready — 1 dataset(s), active: apf_data
+2026-04-11 18:04:12 │ INFO    │ statour.orchestrator           │ __init__             │ Orchestrator ready — 1 datasets, year range: 2023–2026
+2026-04-11 18:04:19 │ DEBUG   │ statour.orchestrator           │ classify             │ Layer 1 (instant): 'hello' → normal
+2026-04-11 18:04:19 │ DEBUG   │ statour.normal                 │ _chat_internal       │ Quick response for: hello
+2026-04-11 18:04:19 │ INFO    │ statour.orchestrator           │ _route_internal      │ Routed 'hello' → normal [classify=0ms, total=0ms]
+2026-04-11 18:04:55 │ DEBUG   │ statour.orchestrator           │ classify             │ Layer 1 (instant): 'how many tourists visited morocco in 200' → researcher
+2026-04-11 18:04:55 │ DEBUG   │ statour.researcher             │ _chat_internal       │ Query pipeline: 'how many tourists visited morocco in 200' → 'how many tourists visited morocco in 200' → 'how many tourists visited morocco in 200'
+2026-04-11 18:04:58 │ DEBUG   │ statour.search                 │ _execute_search      │ Tavily returned 3 results for 'how many tourists visited morocco in 2003 statisti' (trusted=True, topic=general, depth=advanced)
+2026-04-11 18:04:58 │ DEBUG   │ statour.researcher             │ _gather_context      │ Web search: 3 results for 'how many tourists visited morocco in 2003 statisti'
+2026-04-11 18:04:59 │ DEBUG   │ statour.rag                    │ search               │ RAG search for 'how many tourists visited morocco in 2003 statisti': 2/2 results passed relevance filter (threshold=1.50)
+2026-04-11 18:04:59 │ DEBUG   │ statour.researcher             │ _gather_context      │ RAG search: 2 results for 'how many tourists visited morocco in 2003 statisti'
+2026-04-11 18:04:59 │ DEBUG   │ statour.cache                  │ set                  │ Cache SET: [researcher_context] 'how many tourists visited morocco in 2003 statisti' (1830 bytes)
+2026-04-11 18:05:02 │ ERROR   │ statour.base_agent             │ _call_llm            │ Chercheur Tourisme STATOUR: LLM call failed: Error code: 400 - {'error': {'message': "Unsupported value: 'temperature' does not support 0.4 with this model. Only the default (1) value is supported.", 'type': 'invalid_request_error', 'param': 'te
+Traceback (most recent call last):
+  File "C:\Users\user\Desktop\statour-multiagent\statour-multiagent\utils\base_agent.py", line 421, in _call_llm
+    response = self.client.chat.completions.create(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\user\Desktop\statour-multiagent\venv\Lib\site-packages\openai\_utils\_utils.py", line 286, in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\user\Desktop\statour-multiagent\venv\Lib\site-packages\openai\resources\chat\completions\completions.py", line 1211, in create
+    return self._post(
+           ^^^^^^^^^^^
+  File "C:\Users\user\Desktop\statour-multiagent\venv\Lib\site-packages\openai\_base_client.py", line 1297, in post
+    return cast(ResponseT, self.request(cast_to, opts, stream=stream, stream_cls=stream_cls))
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\user\Desktop\statour-multiagent\venv\Lib\site-packages\openai\_base_client.py", line 1070, in request
+    raise self._make_status_error_from_response(err.response) from None
+openai.BadRequestError: Error code: 400 - {'error': {'message': "Unsupported value: 'temperature' does not support 0.4 with this model. Only the default (1) value is supported.", 'type': 'invalid_request_error', 'param': 'temperature', 'code': 'unsupported_value'}}
+2026-04-11 18:05:02 │ WARNING │ statour.researcher             │ _chat_internal       │ Attempt 1 empty → trying minimal prompt...
+2026-04-11 18:05:02 │ ERROR   │ statour.base_agent             │ _call_llm            │ Chercheur Tourisme STATOUR: LLM call failed: Error code: 400 - {'error': {'message': "Unsupported value: 'temperature' does not support 0.4 with this model. Only the default (1) value is supported.", 'type': 'invalid_request_error', 'param': 'te
+Traceback (most recent call last):
+  File "C:\Users\user\Desktop\statour-multiagent\statour-multiagent\utils\base_agent.py", line 421, in _call_llm
+    response = self.client.chat.completions.create(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\user\Desktop\statour-multiagent\venv\Lib\site-packages\openai\_utils\_utils.py", line 286, in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\user\Desktop\statour-multiagent\venv\Lib\site-packages\openai\resources\chat\completions\completions.py", line 1211, in create
+    return self._post(
+           ^^^^^^^^^^^
+  File "C:\Users\user\Desktop\statour-multiagent\venv\Lib\site-packages\openai\_base_client.py", line 1297, in post
+    return cast(ResponseT, self.request(cast_to, opts, stream=stream, stream_cls=stream_cls))
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\user\Desktop\statour-multiagent\venv\Lib\site-packages\openai\_base_client.py", line 1070, in request
+    raise self._make_status_error_from_response(err.response) from None
+openai.BadRequestError: Error code: 400 - {'error': {'message': "Unsupported value: 'temperature' does not support 0.4 with this model. Only the default (1) value is supported.", 'type': 'invalid_request_error', 'param': 'temperature', 'code': 'unsupported_value'}}
+2026-04-11 18:05:02 │ WARNING │ statour.researcher             │ _chat_internal       │ Attempt 2 empty → trying knowledge-only...
+2026-04-11 18:05:02 │ ERROR   │ statour.base_agent             │ _call_llm            │ Chercheur Tourisme STATOUR: LLM call failed: Error code: 400 - {'error': {'message': "Unsupported value: 'temperature' does not support 0.4 with this model. Only the default (1) value is supported.", 'type': 'invalid_request_error', 'param': 'te
+Traceback (most recent call last):
+  File "C:\Users\user\Desktop\statour-multiagent\statour-multiagent\utils\base_agent.py", line 421, in _call_llm
+    response = self.client.chat.completions.create(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\user\Desktop\statour-multiagent\venv\Lib\site-packages\openai\_utils\_utils.py", line 286, in wrapper
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\user\Desktop\statour-multiagent\venv\Lib\site-packages\openai\resources\chat\completions\completions.py", line 1211, in create
+    return self._post(
+           ^^^^^^^^^^^
+  File "C:\Users\user\Desktop\statour-multiagent\venv\Lib\site-packages\openai\_base_client.py", line 1297, in post
+    return cast(ResponseT, self.request(cast_to, opts, stream=stream, stream_cls=stream_cls))
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\user\Desktop\statour-multiagent\venv\Lib\site-packages\openai\_base_client.py", line 1070, in request
+    raise self._make_status_error_from_response(err.response) from None
+openai.BadRequestError: Error code: 400 - {'error': {'message': "Unsupported value: 'temperature' does not support 0.4 with this model. Only the default (1) value is supported.", 'type': 'invalid_request_error', 'param': 'temperature', 'code': 'unsupported_value'}}
+2026-04-11 18:05:02 │ WARNING │ statour.researcher             │ _chat_internal       │ Attempt 3 empty → returning raw results...
+2026-04-11 18:05:02 │ INFO    │ statour.researcher             │ _chat_internal       │ Returning raw search results as fallback
+2026-04-11 18:05:02 │ INFO    │ statour.orchestrator           │ _route_internal      │ Routed 'how many tourists visited morocco in 2003' → researcher [classify=1ms, total=6975ms]
+2026-04-11 18:17:56 │ INFO    │ statour.base_agent             │ get_shared_client    │ Shared AzureOpenAI client created (endpoint: https://llm-mtaess.openai.azure.com/)
+2026-04-11 18:17:56 │ INFO    │ statour.base_agent             │ __init__             │ Assistant Général STATOUR initialized (temp=1.0, max_tokens=1024, reasoning_model=True)
+2026-04-11 18:17:56 │ INFO    │ statour.normal                 │ __init__             │ Assistant Général STATOUR ready
+2026-04-11 18:17:56 │ INFO    │ statour.base_agent             │ __init__             │ Chercheur Tourisme STATOUR initialized (temp=1.0, max_tokens=2048, reasoning_model=True)
+2026-04-11 18:17:56 │ INFO    │ statour.researcher             │ __init__             │ Initializing RAG knowledge base...
+2026-04-11 18:17:57 │ INFO    │ statour.rag                    │ _init_chromadb       │ ChromaDB initialized (path: C:\Users\user\Desktop\statour-multiagent\statour-multiagent\knowledge_base\vectorstore)
+2026-04-11 18:17:57 │ DEBUG   │ statour.rag                    │ collection           │ Collection 'statour_knowledge' loaded (84 documents)
+2026-04-11 18:17:57 │ INFO    │ statour.researcher             │ _ensure_vectorstore  │ Vectorstore loaded: 84 chunks
+2026-04-11 18:17:57 │ INFO    │ statour.researcher             │ __init__             │ Initializing web search...
+2026-04-11 18:17:57 │ INFO    │ statour.search                 │ __init__             │ Tavily search client initialized
+2026-04-11 18:17:57 │ INFO    │ statour.researcher             │ __init__             │ Chercheur Tourisme STATOUR ready (RAG=✅, Web=✅)
+2026-04-11 18:17:58 │ INFO    │ statour.analytics              │ __init__             │ Scanning data folder: C:\Users\user\Desktop\statour-multiagent\statour-multiagent\data
+2026-04-11 18:18:03 │ DEBUG   │ statour.analytics              │ _auto_enrich         │ Enriched date column: date_stat
+2026-04-11 18:18:03 │ DEBUG   │ statour.analytics              │ _auto_enrich         │ Created 'total' = mre + tes
+2026-04-11 18:18:03 │ INFO    │ statour.analytics              │ _auto_load_all_data  │   ✅ apf_data.xlsx: 79,700 rows × 15 cols
+2026-04-11 18:18:03 │ INFO    │ statour.search                 │ __init__             │ Tavily search client initialized
+2026-04-11 18:18:03 │ INFO    │ statour.analytics              │ _init_web_search     │ Web search: available
+2026-04-11 18:18:03 │ INFO    │ statour.base_agent             │ __init__             │ Analyste de Données STATOUR initialized (temp=1.0, max_tokens=4096, reasoning_model=True)
+2026-04-11 18:18:03 │ INFO    │ statour.analytics              │ __init__             │ Analyste de Données STATOUR ready — 1 dataset(s), active: apf_data
+2026-04-11 18:18:03 │ INFO    │ statour.orchestrator           │ __init__             │ Orchestrator ready — 1 datasets, year range: 2023–2026
+2026-04-11 18:18:06 │ DEBUG   │ statour.orchestrator           │ classify             │ Layer 1 (instant): 'hello' → normal
+2026-04-11 18:18:06 │ DEBUG   │ statour.normal                 │ _chat_internal       │ Quick response for: hello
+2026-04-11 18:18:06 │ INFO    │ statour.orchestrator           │ _route_internal      │ Routed 'hello' → normal [classify=0ms, total=0ms]
+2026-04-11 18:18:11 │ DEBUG   │ statour.orchestrator           │ classify             │ Layer 1 (instant): 'who are you ?' → normal
+2026-04-11 18:18:22 │ DEBUG   │ statour.normal                 │ _chat_internal       │ Response generated (464 chars) for: who are you ?
+2026-04-11 18:18:22 │ INFO    │ statour.orchestrator           │ _route_internal      │ Routed 'who are you ?' → normal [classify=1ms, total=10997ms]
+2026-04-11 18:18:35 │ WARNING │ statour.orchestrator           │ _classify_llm        │ LLM classifier returned empty content
+2026-04-11 18:18:35 │ DEBUG   │ statour.orchestrator           │ classify             │ Layer 3 (fallback): 'can u please create a chart of indians t' → analytics
+2026-04-11 18:20:11 │ INFO    │ statour.analytics              │ _chat_internal       │ Executing analysis code...
+2026-04-11 18:20:12 │ DEBUG   │ statour.analytics              │ _execute_analysis    │ Chart generated: chart_20260411_182011_1.html
+2026-04-11 18:20:12 │ INFO    │ statour.orchestrator           │ _route_internal      │ Routed 'can u please create a chart of indians that visite' → analytics [classify=1140ms, total=97567ms]
+2026-04-11 18:21:38 │ WARNING │ statour.orchestrator           │ _classify_llm        │ LLM classifier returned empty content
+2026-04-11 18:21:38 │ DEBUG   │ statour.orchestrator           │ _classify_fallback   │ Keyword fallback for 'why there is less indians than chinese' → analytics (last_agent=analytics)
+2026-04-11 18:21:38 │ DEBUG   │ statour.orchestrator           │ classify             │ Layer 3 (fallback): 'why there is less indians than chinese' → analytics
+2026-04-11 18:23:08 │ INFO    │ statour.analytics              │ _chat_internal       │ Executing analysis code...
+2026-04-11 18:23:08 │ DEBUG   │ statour.analytics              │ _execute_analysis    │ Chart generated: chart_20260411_182308_2.html
+2026-04-11 18:23:08 │ INFO    │ statour.orchestrator           │ _route_internal      │ Routed 'why there is less indians than chinese' → analytics [classify=2164ms, total=92477ms]
+2026-04-11 18:24:11 │ WARNING │ statour.orchestrator           │ _classify_llm        │ LLM classifier returned empty content
+2026-04-11 18:24:11 │ DEBUG   │ statour.orchestrator           │ _classify_fallback   │ Keyword fallback for 'but why ? is there any specific reason ?' → analytics (last_agent=analytics)
+2026-04-11 18:24:11 │ DEBUG   │ statour.orchestrator           │ classify             │ Layer 3 (fallback): 'but why ? is there any specific reason ?' → analytics
+2026-04-11 18:25:41 │ INFO    │ statour.analytics              │ _chat_internal       │ Executing analysis code...
+2026-04-11 18:25:42 │ DEBUG   │ statour.analytics              │ _execute_analysis    │ Chart generated: chart_20260411_182541_3.html
+2026-04-11 18:25:42 │ INFO    │ statour.orchestrator           │ _route_internal      │ Routed 'but why ? is there any specific reason ?' → analytics [classify=1368ms, total=91543ms]
+2026-04-11 18:32:34 │ DEBUG   │ statour.orchestrator           │ classify             │ Layer 1 (instant): 'can u search for how many tourists visit' → researcher
+2026-04-11 18:32:34 │ DEBUG   │ statour.researcher             │ _chat_internal       │ Query pipeline: 'can u search for how many tourists visit' → 'can u search for how many tourists visit' → 'how many tourists visited morocco in 200'
+2026-04-11 18:32:35 │ DEBUG   │ statour.search                 │ _execute_search      │ Tavily returned 3 results for 'how many tourists visited morocco in 2003 statisti' (trusted=True, topic=general, depth=advanced)
+2026-04-11 18:32:35 │ DEBUG   │ statour.researcher             │ _gather_context      │ Web search: 3 results for 'how many tourists visited morocco in 2003 statisti'
+2026-04-11 18:32:35 │ DEBUG   │ statour.rag                    │ search               │ RAG search for 'how many tourists visited morocco in 2003 statisti': 2/2 results passed relevance filter (threshold=1.50)
+2026-04-11 18:32:35 │ DEBUG   │ statour.researcher             │ _gather_context      │ RAG search: 2 results for 'how many tourists visited morocco in 2003 statisti'
+2026-04-11 18:32:35 │ DEBUG   │ statour.cache                  │ set                  │ Cache SET: [researcher_context] 'how many tourists visited morocco in 2003 statisti' (1830 bytes)
+2026-04-11 18:33:06 │ DEBUG   │ statour.researcher             │ _chat_internal       │ Attempt 1 succeeded (858 chars)
+2026-04-11 18:33:06 │ INFO    │ statour.orchestrator           │ _route_internal      │ Routed 'can u search for how many tourists visited morocco' → researcher [classify=1ms, total=31771ms]
+2026-04-11 18:33:26 │ DEBUG   │ statour.orchestrator           │ classify             │ Layer 1 (instant): 'yes do it' → researcher
+2026-04-11 18:33:26 │ DEBUG   │ statour.researcher             │ _resolve_followup    │ Follow-up 'yes do it' resolved to prior user message: 'can u search for how many tourists visited morocco in 2003'
+2026-04-11 18:33:26 │ DEBUG   │ statour.researcher             │ _chat_internal       │ Query pipeline: 'yes do it' → 'can u search for how many tourists visit' → 'how many tourists visited morocco in 200'
+2026-04-11 18:33:26 │ DEBUG   │ statour.cache                  │ get                  │ Cache HIT: [researcher_context] 'how many tourists visited morocco in 2003 statisti' (age: 51s)
+2026-04-11 18:33:26 │ DEBUG   │ statour.researcher             │ _gather_context      │ Context cache hit for: how many tourists visited morocco in 2003 statisti
+2026-04-11 18:33:48 │ DEBUG   │ statour.researcher             │ _chat_internal       │ Attempt 1 succeeded (567 chars)
+2026-04-11 18:33:48 │ INFO    │ statour.orchestrator           │ _route_internal      │ Routed 'yes do it' → researcher [classify=0ms, total=21240ms]
+2026-04-11 18:49:07 │ DEBUG   │ statour.orchestrator           │ classify             │ Layer 1 (instant): 'we talked earlier about india and china ' → researcher
+2026-04-11 18:49:07 │ DEBUG   │ statour.researcher             │ _chat_internal       │ Query pipeline: 'we talked earlier about india and china ' → 'we talked earlier about india and china ' → 'we talked earlier about india and china '
+2026-04-11 18:49:10 │ DEBUG   │ statour.search                 │ _execute_search      │ Tavily returned 3 results for 'we talked earlier about india and china can you se' (trusted=True, topic=general, depth=advanced)
+2026-04-11 18:49:10 │ DEBUG   │ statour.researcher             │ _gather_context      │ Web search: 3 results for 'we talked earlier about india and china can you se'
+2026-04-11 18:49:10 │ DEBUG   │ statour.rag                    │ search               │ RAG search for 'we talked earlier about india and china can you se': 2/2 results passed relevance filter (threshold=1.50)
+2026-04-11 18:49:10 │ DEBUG   │ statour.researcher             │ _gather_context      │ RAG search: 2 results for 'we talked earlier about india and china can you se'
+2026-04-11 18:49:10 │ DEBUG   │ statour.cache                  │ set                  │ Cache SET: [researcher_context] 'we talked earlier about india and china can you se' (1861 bytes)
+2026-04-11 18:49:44 │ DEBUG   │ statour.researcher             │ _chat_internal       │ Attempt 1 succeeded (1040 chars)
+2026-04-11 18:49:44 │ INFO    │ statour.orchestrator           │ _route_internal      │ Routed 'we talked earlier about india and china can you se' → researcher [classify=0ms, total=37770ms]
+2026-04-11 18:50:53 │ WARNING │ statour.orchestrator           │ _classify_llm        │ LLM classifier returned empty content
+2026-04-11 18:50:53 │ DEBUG   │ statour.orchestrator           │ _classify_fallback   │ Keyword fallback for 'can you do the extraction ?' → researcher (last_agent=researcher)
+2026-04-11 18:50:53 │ DEBUG   │ statour.orchestrator           │ classify             │ Layer 3 (fallback): 'can you do the extraction ?' → researcher
+2026-04-11 18:50:53 │ DEBUG   │ statour.researcher             │ _resolve_followup    │ Follow-up 'can you do the extraction ?' resolved to prior user message: 'we talked earlier about india and china can you search in th'
+2026-04-11 18:50:53 │ DEBUG   │ statour.researcher             │ _chat_internal       │ Query pipeline: 'can you do the extraction ?' → 'we talked earlier about india and china ' → 'we talked earlier about india and china '
+2026-04-11 18:50:53 │ DEBUG   │ statour.cache                  │ get                  │ Cache HIT: [researcher_context] 'we talked earlier about india and china can you se' (age: 103s)
+2026-04-11 18:50:53 │ DEBUG   │ statour.researcher             │ _gather_context      │ Context cache hit for: we talked earlier about india and china can you se
+2026-04-11 18:51:27 │ DEBUG   │ statour.researcher             │ _chat_internal       │ Attempt 1 succeeded (1265 chars)
+2026-04-11 18:51:27 │ INFO    │ statour.orchestrator           │ _route_internal      │ Routed 'can you do the extraction ?' → researcher [classify=1656ms, total=35583ms]
+2026-04-11 18:56:07 │ INFO    │ statour.base_agent             │ get_shared_client    │ Shared AzureOpenAI client created (endpoint: https://llm-mtaess.openai.azure.com/)
+2026-04-11 18:56:07 │ INFO    │ statour.base_agent             │ __init__             │ Assistant Général STATOUR initialized (temp=1.0, max_tokens=1024, reasoning_model=True)
+2026-04-11 18:56:07 │ INFO    │ statour.normal                 │ __init__             │ Assistant Général STATOUR ready
+2026-04-11 18:56:07 │ INFO    │ statour.base_agent             │ __init__             │ Chercheur Tourisme STATOUR initialized (temp=1.0, max_tokens=2048, reasoning_model=True)
+2026-04-11 18:56:07 │ INFO    │ statour.researcher             │ __init__             │ Initializing RAG knowledge base...
+2026-04-11 18:56:08 │ INFO    │ statour.rag                    │ _init_chromadb       │ ChromaDB initialized (path: C:\Users\user\Desktop\statour-multiagent\statour-multiagent\knowledge_base\vectorstore)
+2026-04-11 18:56:08 │ DEBUG   │ statour.rag                    │ collection           │ Collection 'statour_knowledge' loaded (84 documents)
+2026-04-11 18:56:08 │ INFO    │ statour.researcher             │ _ensure_vectorstore  │ Vectorstore loaded: 84 chunks
+2026-04-11 18:56:08 │ INFO    │ statour.researcher             │ __init__             │ Initializing web search...
+2026-04-11 18:56:09 │ INFO    │ statour.search                 │ __init__             │ Tavily search client initialized
+2026-04-11 18:56:09 │ INFO    │ statour.researcher             │ __init__             │ Chercheur Tourisme STATOUR ready (RAG=✅, Web=✅)
+2026-04-11 18:56:09 │ INFO    │ statour.analytics              │ __init__             │ Scanning data folder: C:\Users\user\Desktop\statour-multiagent\statour-multiagent\data
+2026-04-11 18:56:15 │ DEBUG   │ statour.analytics              │ _auto_enrich         │ Enriched date column: date_stat
+2026-04-11 18:56:15 │ DEBUG   │ statour.analytics              │ _auto_enrich         │ Created 'total' = mre + tes
+2026-04-11 18:56:15 │ INFO    │ statour.analytics              │ _auto_load_all_data  │   ✅ apf_data.xlsx: 79,700 rows × 15 cols
+2026-04-11 18:56:15 │ INFO    │ statour.search                 │ __init__             │ Tavily search client initialized
+2026-04-11 18:56:15 │ INFO    │ statour.analytics              │ _init_web_search     │ Web search: available
+2026-04-11 18:56:15 │ INFO    │ statour.base_agent             │ __init__             │ Analyste de Données STATOUR initialized (temp=1.0, max_tokens=4096, reasoning_model=True)
+2026-04-11 18:56:15 │ INFO    │ statour.analytics              │ __init__             │ Analyste de Données STATOUR ready — 1 dataset(s), active: apf_data
+2026-04-11 18:56:15 │ INFO    │ statour.orchestrator           │ __init__             │ Orchestrator ready — 1 datasets, year range: 2023–2026
+2026-04-11 20:06:00 │ INFO    │ statour.base_agent             │ get_shared_client    │ Shared AzureOpenAI client created (endpoint: https://llm-mtaess.openai.azure.com/)
+2026-04-11 20:06:00 │ INFO    │ statour.base_agent             │ __init__             │ Assistant Général STATOUR initialized (temp=1.0, max_tokens=1024, reasoning_model=True)
+2026-04-11 20:06:00 │ INFO    │ statour.normal                 │ __init__             │ Assistant Général STATOUR ready
+2026-04-11 20:06:00 │ INFO    │ statour.base_agent             │ __init__             │ Chercheur Tourisme STATOUR initialized (temp=1.0, max_tokens=2048, reasoning_model=True)
+2026-04-11 20:06:00 │ INFO    │ statour.researcher             │ __init__             │ Initializing RAG knowledge base...
+2026-04-11 20:06:01 │ INFO    │ statour.rag                    │ _init_chromadb       │ ChromaDB initialized (path: C:\Users\user\Desktop\statour-multiagent\statour-multiagent\knowledge_base\vectorstore)
+2026-04-11 20:06:01 │ DEBUG   │ statour.rag                    │ collection           │ Collection 'statour_knowledge' loaded (84 documents)
+2026-04-11 20:06:01 │ INFO    │ statour.researcher             │ _ensure_vectorstore  │ Vectorstore loaded: 84 chunks
+2026-04-11 20:06:01 │ INFO    │ statour.researcher             │ __init__             │ Initializing web search...
+2026-04-11 20:06:01 │ INFO    │ statour.search                 │ __init__             │ Tavily search client initialized
+2026-04-11 20:06:01 │ INFO    │ statour.researcher             │ __init__             │ Chercheur Tourisme STATOUR ready (RAG=✅, Web=✅)
+2026-04-11 20:06:02 │ INFO    │ statour.analytics              │ __init__             │ Scanning data folder: C:\Users\user\Desktop\statour-multiagent\statour-multiagent\data
+2026-04-11 20:06:08 │ DEBUG   │ statour.analytics              │ _auto_enrich         │ Enriched date column: date_stat
+2026-04-11 20:06:08 │ DEBUG   │ statour.analytics              │ _auto_enrich         │ Created 'total' = mre + tes
+2026-04-11 20:06:08 │ INFO    │ statour.analytics              │ _auto_load_all_data  │   ✅ apf_data.xlsx: 79,700 rows × 15 cols
+2026-04-11 20:06:08 │ INFO    │ statour.search                 │ __init__             │ Tavily search client initialized
+2026-04-11 20:06:08 │ INFO    │ statour.analytics              │ _init_web_search     │ Web search: available
+2026-04-11 20:06:08 │ INFO    │ statour.base_agent             │ __init__             │ Analyste de Données STATOUR initialized (temp=1.0, max_tokens=4096, reasoning_model=True)
+2026-04-11 20:06:08 │ INFO    │ statour.analytics              │ __init__             │ Analyste de Données STATOUR ready — 1 dataset(s), active: apf_data
+2026-04-11 20:06:08 │ INFO    │ statour.orchestrator           │ __init__             │ Orchestrator ready — 1 datasets, year range: 2023–2026
+2026-04-11 20:06:17 │ INFO    │ statour.ui.session             │ new_conversation     │ New conversation created: 9546c02e
+2026-04-11 20:06:17 │ DEBUG   │ statour.orchestrator           │ classify             │ Layer 1 (instant): 'hello' → normal
+2026-04-11 20:06:17 │ DEBUG   │ statour.normal                 │ _chat_internal       │ Quick response for: hello
+2026-04-11 20:06:17 │ INFO    │ statour.orchestrator           │ _route_internal      │ Routed 'hello' → normal [classify=0ms, total=0ms]
+2026-04-11 20:07:27 │ WARNING │ statour.orchestrator           │ _classify_llm        │ LLM classifier returned empty content
+2026-04-11 20:07:27 │ DEBUG   │ statour.orchestrator           │ classify             │ Layer 3 (fallback): 'can u please create a chart of indians t' → analytics
+2026-04-11 20:08:30 │ INFO    │ statour.analytics              │ _chat_internal       │ Executing analysis code...
+2026-04-11 20:08:30 │ DEBUG   │ statour.analytics              │ _execute_analysis    │ Chart generated: chart_20260411_200830_1.html
+2026-04-11 20:08:30 │ INFO    │ statour.orchestrator           │ _route_internal      │ Routed 'can u please create a chart of indians that visite' → analytics [classify=1629ms, total=64473ms]
+2026-04-11 20:08:30 │ DEBUG   │ statour.ui.chart               │ render_chart         │ Chart rendered: C:/Users/user/Desktop/statour-multiagent/statour-multiagent/charts/chart_20260411_200830_1.html

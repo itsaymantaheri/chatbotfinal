@@ -1,245 +1,651 @@
 """
-STATOUR Researcher Agent
-==========================
-Combines RAG (local knowledge base) + Tavily (web search)
-to answer tourism research questions.
+STATOUR Researcher Agent — Fixed
+===================================
+Web search (Tavily) + RAG (ChromaDB).
+ALWAYS delivers results. Handles empty responses.
+Short prompts to avoid token overflow.
+
+Fixes from original:
+- Uses BaseAgent (eliminates duplicated code)
+- Thread-safe via inherited lock
+- Follow-up detection uses word-boundary matching (no false positives)
+- Query optimization with consistent casing
+- Follow-up fallback uses assistant context when no prior long user message
+- Prompt injection sanitization
+- Integrated caching for search results
+- 3-level fallback chain preserved and improved
+- Structured logging throughout
 
 Usage:
-    python agents/researcher_agent.py
+    from agents.researcher_agent import ResearcherAgent
+
+    agent = ResearcherAgent()
+    response = agent.chat("Combien de touristes ont visité le Maroc en 2024?")
+    response = agent.chat("oui")  # Follow-up resolved automatically
 """
 
 import os
 import sys
+import re
+from typing import Optional, List, Dict
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from openai import AzureOpenAI
 from config.settings import (
-    AZURE_OPENAI_API_KEY,
-    AZURE_OPENAI_ENDPOINT,
-    AZURE_OPENAI_API_VERSION,
-    AZURE_OPENAI_DEPLOYMENT,
     SYSTEM_PROMPTS,
-    AGENT_TEMPERATURE,
-    AGENT_MAX_COMPLETION_TOKENS,
+    RESEARCHER_TEMPERATURE,
+    RESEARCHER_MAX_COMPLETION_TOKENS,
+    WEB_RESULTS_COUNT,
+    RAG_RESULTS_COUNT,
+    SNIPPET_LENGTH,
+    MAX_CONTEXT_CHARS,
 )
-from tools.rag_tools import RAGManager
-from tools.search_tools import TourismSearchTool
+from utils.base_agent import BaseAgent, detect_language, sanitize_input
+from utils.logger import get_logger
+from utils.cache import shared_cache
+
+logger = get_logger("statour.researcher")
 
 
-class ResearcherAgent:
+# ══════════════════════════════════════════════════════════════════════════════
+# Constants
+# ══════════════════════════════════════════════════════════════════════════════
+
+# Minimal fallback system prompts (used when main prompt causes empty response)
+_MINIMAL_SYSTEM = (
+    "Tu es un expert en tourisme marocain. / You are a Moroccan tourism expert. "
+    "Réponds directement en 5-8 lignes. Cite tes sources. "
+    "Respond in the user's language. Never say 'I cannot search'."
+)
+
+_KNOWLEDGE_SYSTEM = (
+    "Tu es un expert en tourisme marocain. Réponds directement. "
+    "You are a Moroccan tourism expert. Respond directly."
+)
+
+# Follow-up trigger words — matched as WHOLE words only (no substring issues)
+_FOLLOWUP_WORDS = frozenset({
+    "oui", "yes", "ok", "okay", "d'accord", "go", "vas-y", "vasy",
+    "fais-le", "do", "exactly", "exactement", "donne", "donne-moi",
+    "give", "please", "svp", "stp", "ahead", "sure", "sûr",
+    "bien", "absolument", "absolutely", "yep", "yup", "yeah",
+    "نعم", "أجل", "طبعا", "continue", "encore", "next",
+    "suivant", "suite", "more", "plus",
+})
+
+# Maximum word count for a message to be considered a follow-up
+_FOLLOWUP_MAX_WORDS = 6
+
+# Phrases to strip from search queries (conversational fluff)
+_STRIP_PHRASES = [
+    "can you search for", "can u search for",
+    "could you search for", "could u search for",
+    "search for", "look for", "find me", "find out",
+    "look up", "tell me about", "tell me", "give me",
+    "show me", "i want to know", "i need to know",
+    "can you find", "can u find",
+    "please", "svp", "stp",
+    "use tavily", "use google",
+    "on the internet", "on internet", "on the web",
+    "sur internet", "sur le web",
+    "cherche", "recherche", "cherche-moi", "trouve-moi",
+    "fais une recherche", "lance une recherche",
+    "peux tu chercher", "peux-tu chercher",
+]
+
+# Cache source identifiers
+_CACHE_SOURCE_CONTEXT = "researcher_context"
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Language-specific instruction helpers
+# ══════════════════════════════════════════════════════════════════════════════
+
+def _synth_instruction(lang: str) -> str:
+    """Return a synthesis instruction in the user's language."""
+    if lang == "fr":
+        return (
+            "Synthétise en 5-8 lignes. Cite tes sources. "
+            "Si la réponse exacte manque, complète avec tes connaissances. RÉPONDS."
+        )
+    if lang == "ar":
+        return (
+            "لخّص في 5-8 أسطر. اذكر المصادر. "
+            "إذا كانت الإجابة الدقيقة ناقصة، أكمل من معرفتك. أجب."
+        )
+    return (
+        "Synthesize in 5-8 lines. Cite sources. "
+        "If the exact answer is missing, fill in with your expertise. RESPOND."
+    )
+
+
+def _no_results_instruction(lang: str) -> str:
+    """Return an instruction for when no search results are found."""
+    if lang == "fr":
+        return (
+            "Aucun résultat web. Utilise tes connaissances d'expert tourisme marocain. "
+            "Donne ta meilleure réponse en 5-8 lignes. Cite des sources de référence."
+        )
+    if lang == "ar":
+        return (
+            "لا توجد نتائج ويب. استخدم معرفتك كخبير سياحة مغربي. "
+            "قدّم أفضل إجابة في 5-8 أسطر مع ذكر المصادر."
+        )
+    return (
+        "No web results. Use your Moroccan tourism expertise. "
+        "Give your best answer in 5-8 lines. Cite reference sources."
+    )
+
+
+def _error_message(lang: str) -> str:
+    """Return an error message in the user's language."""
+    if lang == "fr":
+        return "⚠️ Impossible d'obtenir une réponse. Reformulez votre question."
+    if lang == "ar":
+        return "⚠️ تعذر الحصول على إجابة. يرجى إعادة صياغة سؤالك."
+    return "⚠️ Could not generate a response. Please rephrase your question."
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Researcher Agent
+# ══════════════════════════════════════════════════════════════════════════════
+
+class ResearcherAgent(BaseAgent):
     """
-    Researcher Agent that answers questions using:
-    1. RAG — semantic search over local knowledge documents
-    2. Web — Tavily search over trusted Moroccan tourism websites
-    3. LLM — Azure OpenAI to synthesize and respond
+    Tourism research agent with web search (Tavily) and RAG (ChromaDB).
+
+    Features:
+        - Automatic web + knowledge base search before every response
+        - 3-level fallback chain (full history → minimal prompt → knowledge only)
+        - Follow-up detection with word-boundary matching
+        - Query optimization (strip conversational fluff, enrich tourism queries)
+        - Result caching
+        - Prompt injection sanitization
+        - Multilingual support (French, English, Arabic)
+
+    Inherits from BaseAgent:
+        - Shared AzureOpenAI client
+        - History trimming
+        - Thread-safe LLM calls
+        - Reset/length methods
     """
 
     def __init__(self):
-        # LLM Client
-        self.client = AzureOpenAI(
-            api_key=AZURE_OPENAI_API_KEY,
-            azure_endpoint=AZURE_OPENAI_ENDPOINT,
-            api_version=AZURE_OPENAI_API_VERSION,
+        super().__init__(
+            system_prompt=SYSTEM_PROMPTS["researcher"],
+            agent_name="Chercheur Tourisme STATOUR",
+            temperature=RESEARCHER_TEMPERATURE,
+            max_tokens=RESEARCHER_MAX_COMPLETION_TOKENS,
         )
-        self.deployment = AZURE_OPENAI_DEPLOYMENT
-        # In researcher_agent.py (line ~43)
-        self.system_prompt = SYSTEM_PROMPTS["researcher"] + "\n\nREGLE ABSOLUE: Tes reponses doivent etre courtes et concises. Maximum 5-8 lignes. Pas de listes longues. Va droit au but."
-        self.agent_name = "Chercheur Tourisme STATOUR"
 
-        # Tools
-        print("🔍 Initializing RAG knowledge base...")
-        self.rag = RAGManager()
-        self._ensure_vectorstore()
+        # ── Initialize RAG ──
+        logger.info("Initializing RAG knowledge base...")
+        try:
+            from tools.rag_tools import RAGManager
+            self.rag = RAGManager()
+            self._ensure_vectorstore()
+            self._rag_available = True
+        except Exception as e:
+            logger.error("RAG initialization failed: %s", e)
+            self.rag = None
+            self._rag_available = False
 
-        print("🌐 Initializing web search...")
-        self.searcher = TourismSearchTool()
+        # ── Initialize Web Search ──
+        logger.info("Initializing web search...")
+        try:
+            from tools.search_tools import TourismSearchTool
+            self.searcher = TourismSearchTool()
+            self._search_available = True
+        except Exception as e:
+            logger.error("Web search initialization failed: %s", e)
+            self.searcher = None
+            self._search_available = False
 
-        # Conversation
-        self.conversation_history = [
-            {"role": "system", "content": self.system_prompt}
-        ]
+        logger.info(
+            "%s ready (RAG=%s, Web=%s)",
+            self.agent_name,
+            "✅" if self._rag_available else "❌",
+            "✅" if self._search_available else "❌",
+        )
 
-        print(f"✅ {self.agent_name} ready\n")
+    # ──────────────────────────────────────────────────────────────────────
+    # Vectorstore Bootstrap
+    # ──────────────────────────────────────────────────────────────────────
 
-    def _ensure_vectorstore(self):
-        """Build vector store if not already built."""
-        stats = self.rag.get_stats()
-        if stats["total_chunks"] == 0:
-            print("   📚 Building vector store (first time)...")
-            result = self.rag.build_vectorstore(force_rebuild=True)
-            print(f"   ✅ {result['message']}")
+    def _ensure_vectorstore(self) -> None:
+        """Build vectorstore if empty."""
+        if not self.rag:
+            return
+
+        try:
+            stats = self.rag.get_stats()
+            if stats["total_chunks"] == 0:
+                logger.info("Building vector store...")
+                result = self.rag.build_vectorstore(force_rebuild=True)
+                logger.info("Vectorstore: %s", result.get("message", "done"))
+            else:
+                logger.info(
+                    "Vectorstore loaded: %d chunks", stats["total_chunks"]
+                )
+        except Exception as e:
+            logger.error("Vectorstore initialization failed: %s", e)
+
+    # ──────────────────────────────────────────────────────────────────────
+    # Follow-up Detection (word-boundary safe)
+    # ──────────────────────────────────────────────────────────────────────
+
+    def _is_followup(self, msg: str) -> bool:
+        """
+        Detect conversational follow-ups using whole-word matching.
+        Prevents false positives like 'booking' matching 'ok'.
+
+        Args:
+            msg: Lowercase stripped message.
+
+        Returns:
+            True if the message looks like a follow-up.
+        """
+        words = set(re.findall(r"\b[\w']+\b", msg.lower()))
+        return len(words) <= _FOLLOWUP_MAX_WORDS and bool(words & _FOLLOWUP_WORDS)
+
+    def _resolve_followup(self, user_message: str) -> str:
+        """
+        Resolve follow-up messages into a meaningful search query.
+
+        Strategy:
+            1. If not a follow-up → return as-is
+            2. Look for a prior substantive user message
+            3. If none, extract topic from last assistant message
+            4. If all fails, return original message
+
+        Args:
+            user_message: The user's input.
+
+        Returns:
+            Resolved search query.
+        """
+        msg = user_message.strip()
+
+        if not self._is_followup(msg):
+            return user_message
+
+        # Need conversation history to resolve
+        if len(self.conversation_history) < 3:
+            return user_message
+
+        # Strategy 1: Find a prior substantive user message (>5 words)
+        for entry in reversed(self.conversation_history):
+            if entry["role"] == "user" and len(entry["content"].split()) > 5:
+                logger.debug(
+                    "Follow-up '%s' resolved to prior user message: '%s'",
+                    msg[:30], entry["content"][:60],
+                )
+                return entry["content"]
+
+        # Strategy 2: Extract context from last assistant message
+        for entry in reversed(self.conversation_history):
+            if entry["role"] == "assistant" and len(entry["content"].split()) > 5:
+                first_line = entry["content"].split("\n")[0][:200]
+                resolved = f"{user_message} — context: {first_line}"
+                logger.debug(
+                    "Follow-up '%s' resolved with assistant context",
+                    msg[:30],
+                )
+                return resolved
+
+        logger.debug(
+            "Follow-up '%s' could not be resolved — using as-is",
+            msg[:30],
+        )
+        return user_message
+
+    # ──────────────────────────────────────────────────────────────────────
+    # Search Query Optimization
+    # ──────────────────────────────────────────────────────────────────────
+
+    def _optimize_query(self, query: str) -> str:
+        """
+        Strip conversational fluff and enrich tourism queries.
+
+        Examples:
+            'can u search for how many people visited morocco in 2023'
+            → 'how many people visited morocco in 2023 statistics official data'
+
+        Args:
+            query: Raw or resolved search query.
+
+        Returns:
+            Optimized query string.
+        """
+        cleaned = query.lower().strip()
+
+        # Remove conversational phrases
+        for phrase in _STRIP_PHRASES:
+            cleaned = cleaned.replace(phrase, "")
+
+        # Collapse whitespace
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+
+        # Enrich tourism + Morocco queries with stat keywords
+        tourism_words = {
+            "visit", "tourist", "tourism", "arrival", "travel",
+            "touriste", "visiteur", "arrivée", "voyage", "séjour",
+            "nuitée", "hébergement",
+        }
+        stat_words = {
+            "statistics", "statistiques", "data", "number",
+            "nombre", "chiffre", "figure", "stats", "données",
+        }
+
+        has_tourism = any(w in cleaned for w in tourism_words)
+        has_morocco = "morocco" in cleaned or "maroc" in cleaned
+
+        if has_tourism and has_morocco and not any(w in cleaned for w in stat_words):
+            cleaned += " statistics official data"
+
+        # If cleaning destroyed the query, fall back to lowered original
+        if len(cleaned.split()) < 2:
+            cleaned = query.lower().strip()
+
+        return cleaned
+
+    # ──────────────────────────────────────────────────────────────────────
+    # Context Gathering (Web + RAG)
+    # ──────────────────────────────────────────────────────────────────────
+
+    def _gather_context(self, search_query: str) -> str:
+        """
+        Gather context from web search and RAG knowledge base.
+        Uses caching to avoid redundant API calls.
+
+        Args:
+            search_query: Optimized search query.
+
+        Returns:
+            Combined context string, or empty string if nothing found.
+        """
+        # ── Check cache ──
+        cached = shared_cache.get(search_query, source=_CACHE_SOURCE_CONTEXT)
+        if cached is not None:
+            logger.debug("Context cache hit for: %s", search_query[:50])
+            return cached
+
+        context_parts: List[str] = []
+
+        # ── Web search ──
+        if self._search_available and self.searcher:
+            try:
+                web_results = self.searcher.search(
+                    search_query, max_results=WEB_RESULTS_COUNT
+                )
+                if web_results:
+                    web_text = "\n".join(
+                        f"- [{r['title']}]({r['url']}): "
+                        f"{r['content'][:SNIPPET_LENGTH]}"
+                        for r in web_results
+                    )
+                    context_parts.append(f"WEB:\n{web_text}")
+                    logger.debug(
+                        "Web search: %d results for '%s'",
+                        len(web_results), search_query[:50],
+                    )
+            except Exception as e:
+                logger.warning("Web search error: %s", e)
+
+        # ── RAG search ──
+        if self._rag_available and self.rag:
+            try:
+                rag_results = self.rag.search(
+                    search_query, n_results=RAG_RESULTS_COUNT
+                )
+                if rag_results:
+                    rag_text = "\n".join(
+                        f"- [{r.get('source', '?')}]: "
+                        f"{r.get('content', '')[:SNIPPET_LENGTH]}"
+                        for r in rag_results
+                    )
+                    context_parts.append(f"DOCS:\n{rag_text}")
+                    logger.debug(
+                        "RAG search: %d results for '%s'",
+                        len(rag_results), search_query[:50],
+                    )
+            except Exception as e:
+                logger.warning("RAG search error: %s", e)
+
+        # ── Combine and cache ──
+        if context_parts:
+            combined = "\n\n".join(context_parts)[:MAX_CONTEXT_CHARS]
+            shared_cache.set(search_query, combined, source=_CACHE_SOURCE_CONTEXT)
+            return combined
+
+        logger.info("No search results found for: %s", search_query[:50])
+        return ""
+
+    # ──────────────────────────────────────────────────────────────────────
+    # User Prompt Builder
+    # ──────────────────────────────────────────────────────────────────────
+
+    def _build_user_prompt(
+        self,
+        user_message: str,
+        context: str,
+        lang: str,
+    ) -> str:
+        """
+        Build the augmented user prompt with search context.
+
+        Args:
+            user_message: Original (sanitized) user message.
+            context: Combined search results.
+            lang: Detected language.
+
+        Returns:
+            Augmented prompt string.
+        """
+        if context:
+            return (
+                f"QUESTION: {user_message}\n\n"
+                f"RESULTATS:\n{context}\n\n"
+                f"{_synth_instruction(lang)}"
+            )
         else:
-            print(f"   📚 Vector store loaded: {stats['total_chunks']} chunks")
-
-    # -------------------------------------------------------------------
-    # Determine if web search is needed
-    # -------------------------------------------------------------------
-    def _needs_web_search(self, message: str) -> bool:
-        web_keywords = [
-            "actualite", "actualites", "nouvelles",
-            "recent", "recemment", "dernier", "derniere",
-            "aujourd'hui", "en ce moment", "actuellement",
-            "tendance", "nouveau", "nouvelle", "mise a jour",
-            "presse", "journal", "annonce", "communique",
-            "probleme", "crise", "incident",
-            "perturbation", "greve", "fermeture",
-            "alerte", "avertissement", "avis de voyage",
-            "situation", "conjoncture", "evolution",
-            "news", "latest", "recent", "recently",
-            "current", "currently", "right now", "at the moment",
-            "today", "this week", "this month", "this year",
-            "update", "whats new",
-            "trend", "trending", "happening",
-            "problem", "issue", "crisis", "disruption",
-            "strike", "closure", "alert", "warning",
-            "travel advisory", "situation",
-            "2024", "2025", "2026",
-        ]
-        msg_lower = message.lower()
-        return any(kw in msg_lower for kw in web_keywords)
-
-    # -------------------------------------------------------------------
-    # Gather context
-    # -------------------------------------------------------------------
-    def _gather_context(self, user_message: str) -> str:
-        context_parts = []
-
-        # Always search web
-        web_results = self.searcher.search(user_message, max_results=5)
-        if web_results and web_results[0].get("title") != "Erreur":
-            web_text = "\n\n".join([
-                f"[{r['title']}] ({r['url']})\n{r['content']}"
-                for r in web_results
-            ])
-            context_parts.append(
-                f"RESULTATS DE RECHERCHE WEB :\n\n{web_text}"
+            return (
+                f"QUESTION: {user_message}\n\n"
+                f"{_no_results_instruction(lang)}"
             )
 
-        if context_parts:
-            return "\n\n---\n\n".join(context_parts)
-        return ""
+    # ──────────────────────────────────────────────────────────────────────
+    # Main Chat — Thread-safe, 3-level fallback
+    # ──────────────────────────────────────────────────────────────────────
 
-        # 2. Web search if needed
-        if self._needs_web_search(user_message):
-            web_results = self.searcher.search(user_message, max_results=3)
-            if web_results and web_results[0].get("title") != "Erreur":
-                web_text = "\n\n".join([
-                    f"[{r['title']}] ({r['url']})\n{r['content']}"
-                    for r in web_results
-                ])
-                context_parts.append(
-                    f"🌐 RÉSULTATS DE RECHERCHE WEB :\n\n{web_text}"
-                )
-
-        if context_parts:
-            return "\n\n---\n\n".join(context_parts)
-        return ""
-
-    # -------------------------------------------------------------------
-    # Chat
-    # -------------------------------------------------------------------
     def chat(self, user_message: str) -> str:
         """
-        Process a user message:
-        1. Gather context (RAG + web)
-        2. Build augmented prompt
-        3. Call LLM
-        4. Return response
+        Process a user message with automatic web + RAG search.
+
+        Workflow:
+            1. Sanitize input
+            2. Detect language
+            3. Resolve follow-ups → real search query
+            4. Optimize query for search
+            5. Gather context (web + RAG)
+            6. 3-level fallback chain:
+               a. Full conversation history
+               b. Minimal system prompt (bypass history bloat)
+               c. Pure knowledge (no search context)
+            7. Last resort: return raw search results
+
+        Args:
+            user_message: The user's input text.
+
+        Returns:
+            Agent response. Never raises — always returns something.
         """
-        # Gather context
-        context = self._gather_context(user_message)
+        with self._lock:
+            return self._chat_internal(user_message)
 
-        # Build the augmented user message
+    def _chat_internal(self, user_message: str) -> str:
+        """Internal chat logic (must be called with self._lock held)."""
+
+        self._trim_history()
+
+        # ── Sanitize ──
+        sanitized = sanitize_input(user_message)
+        if not sanitized:
+            return "⚠️ Message invalide. Veuillez reformuler."
+
+        lang = detect_language(sanitized)
+
+        # ── Resolve follow-ups ──
+        search_query = self._resolve_followup(sanitized)
+
+        # ── Optimize for search ──
+        optimized_query = self._optimize_query(search_query)
+        logger.debug(
+            "Query pipeline: '%s' → '%s' → '%s'",
+            user_message[:40], search_query[:40], optimized_query[:40],
+        )
+
+        # ── Gather context ──
+        context = self._gather_context(optimized_query)
+
+        # ── Build augmented prompt ──
+        user_prompt = self._build_user_prompt(sanitized, context, lang)
+
+        # ═══ ATTEMPT 1: Full conversation history ═══
+        attempt1_messages = self.conversation_history + [
+            {"role": "user", "content": user_prompt}
+        ]
+        result = self._call_llm(messages=attempt1_messages)
+
+        if result:
+            self._append_exchange(sanitized, result)
+            logger.debug("Attempt 1 succeeded (%d chars)", len(result))
+            return result
+
+        logger.warning("Attempt 1 empty → trying minimal prompt...")
+
+        # ═══ ATTEMPT 2: Minimal system prompt (bypass history bloat) ═══
+        result = self._call_llm(
+            messages=[
+                {"role": "system", "content": _MINIMAL_SYSTEM},
+                {"role": "user", "content": user_prompt},
+            ]
+        )
+
+        if result:
+            self._append_exchange(sanitized, result)
+            logger.debug("Attempt 2 succeeded (%d chars)", len(result))
+            return result
+
+        logger.warning("Attempt 2 empty → trying knowledge-only...")
+
+        # ═══ ATTEMPT 3: Pure knowledge, no search context ═══
+        knowledge_prompt = f"{sanitized}\n{_synth_instruction(lang)}"
+        result = self._call_llm(
+            messages=[
+                {"role": "system", "content": _KNOWLEDGE_SYSTEM},
+                {"role": "user", "content": knowledge_prompt},
+            ]
+        )
+
+        if result:
+            self._append_exchange(sanitized, result)
+            logger.debug("Attempt 3 succeeded (%d chars)", len(result))
+            return result
+
+        logger.warning("Attempt 3 empty → returning raw results...")
+
+        # ═══ LAST RESORT: Raw search results ═══
         if context:
-            augmented_message = (
-                f"Question de l'utilisateur : {user_message}\n\n"
-                f"---\n"
-                f"CONTEXTE DISPONIBLE (utilise ces informations pour répondre) :\n\n"
-                f"{context}"
+            fallback = (
+                f"📋 Résultats de recherche pour: {sanitized}\n\n"
+                f"{context[:1500]}"
             )
-        else:
-            augmented_message = user_message
+            self._append_exchange(sanitized, fallback)
+            logger.info("Returning raw search results as fallback")
+            return fallback
 
-        # Add to conversation history
-        self.conversation_history.append({
-            "role": "user",
-            "content": augmented_message
-        })
+        # ═══ COMPLETE FAILURE ═══
+        logger.error("All attempts failed for: %s", sanitized[:80])
+        return _error_message(lang)
 
-        # Call LLM
-        try:
-            response = self.client.chat.completions.create(
-                model=self.deployment,
-                messages=self.conversation_history,
-                temperature=AGENT_TEMPERATURE,
-                max_completion_tokens=AGENT_MAX_COMPLETION_TOKENS,
-            )
-            assistant_message = response.choices[0].message.content
+    # ──────────────────────────────────────────────────────────────────────
+    # Direct Search Methods (for CLI and orchestrator)
+    # ──────────────────────────────────────────────────────────────────────
 
-            # Store clean version in history (not the augmented one)
-            self.conversation_history[-1] = {
-                "role": "user",
-                "content": user_message
-            }
-            self.conversation_history.append({
-                "role": "assistant",
-                "content": assistant_message
-            })
-
-            return assistant_message
-
-        except Exception as e:
-            error_msg = f"❌ Erreur: {str(e)}"
-            self.conversation_history.pop()  # Remove failed message
-            return error_msg
-
-    # -------------------------------------------------------------------
-    # Utilities
-    # -------------------------------------------------------------------
     def search_knowledge(self, query: str) -> str:
-        """Direct RAG search (for debugging/testing)."""
+        """
+        Search the RAG knowledge base directly.
+
+        Args:
+            query: Search query.
+
+        Returns:
+            Formatted search results string.
+        """
+        if not self._rag_available or not self.rag:
+            return "❌ Base de connaissances non disponible."
         return self.rag.search_formatted(query, n_results=5)
 
     def search_web(self, query: str) -> str:
-        """Direct web search (for debugging/testing)."""
+        """
+        Search the web directly.
+
+        Args:
+            query: Search query.
+
+        Returns:
+            Formatted search results string.
+        """
+        if not self._search_available or not self.searcher:
+            return "❌ Recherche web non disponible."
         return self.searcher.search_formatted(query, max_results=5)
 
-    def reset_conversation(self):
-        """Reset conversation history."""
-        self.conversation_history = [
-            {"role": "system", "content": self.system_prompt}
-        ]
-        return "🔄 Conversation réinitialisée."
+    # ──────────────────────────────────────────────────────────────────────
+    # Status
+    # ──────────────────────────────────────────────────────────────────────
 
-    def get_conversation_length(self) -> int:
-        return len(self.conversation_history) - 1
+    def get_status(self) -> Dict:
+        """Return agent status including tool availability."""
+        rag_stats = {}
+        if self._rag_available and self.rag:
+            try:
+                rag_stats = self.rag.get_stats()
+            except Exception:
+                pass
+
+        return {
+            "agent": self.agent_name,
+            "rag_available": self._rag_available,
+            "search_available": self._search_available,
+            "rag_chunks": rag_stats.get("total_chunks", 0),
+            "conversation_length": self.get_conversation_length(),
+        }
 
 
-# ===========================================================================
-# CLI Interface
-# ===========================================================================
+# ══════════════════════════════════════════════════════════════════════════════
+# CLI Entry Point
+# ══════════════════════════════════════════════════════════════════════════════
+
 def main():
+    """Interactive CLI for testing the Researcher Agent."""
+    try:
+        from config.settings import validate_config
+        validate_config(require_tavily=True)
+    except Exception as e:
+        print(f"❌ Configuration error: {e}")
+        return
+
     print("=" * 60)
     print("🔍 STATOUR — Chercheur Tourisme")
     print("   Ministère du Tourisme du Maroc")
     print("=" * 60)
     print()
-    print("Commands:")
-    print("  /reset      — Reset conversation")
-    print("  /rag <q>    — Search knowledge base only")
-    print("  /web <q>    — Search web only")
-    print("  /stats      — Show RAG stats")
-    print("  /quit       — Exit")
-    print()
+    print("Commands: /reset  /rag <q>  /web <q>  /stats  /status  /quit")
     print("=" * 60)
     print()
 
     agent = ResearcherAgent()
-
-    # Welcome message
-    welcome = agent.chat("Présente-toi brièvement. Tu es le chercheur tourisme de STATOUR.")
-    print(f"🤖 {agent.agent_name}:\n{welcome}\n")
 
     while True:
         try:
@@ -247,42 +653,58 @@ def main():
             if not user_input:
                 continue
 
-            # Commands
-            if user_input.lower() == "/quit":
+            cmd = user_input.lower()
+
+            if cmd == "/quit":
                 print("\n👋 Au revoir!")
                 break
 
-            if user_input.lower() == "/reset":
+            if cmd == "/reset":
                 print(f"\n{agent.reset_conversation()}\n")
                 continue
 
-            if user_input.lower() == "/stats":
-                stats = agent.rag.get_stats()
-                print(f"\n📊 RAG Stats: {stats}\n")
+            if cmd == "/stats":
+                if agent._rag_available and agent.rag:
+                    print(f"\n📚 RAG: {agent.rag.get_stats()}")
+                print(f"📊 History: {agent.get_history_stats()}")
+                cache_stats = shared_cache.stats()
+                print(f"🗄️  Cache: {cache_stats}\n")
                 continue
 
-            if user_input.lower().startswith("/rag "):
+            if cmd == "/status":
+                status = agent.get_status()
+                print(f"\n📋 Status:")
+                for key, value in status.items():
+                    print(f"   {key}: {value}")
+                print()
+                continue
+
+            if cmd.startswith("/rag "):
                 query = user_input[5:].strip()
                 if query:
-                    result = agent.search_knowledge(query)
-                    print(f"\n{result}\n")
+                    print(f"\n{agent.search_knowledge(query)}\n")
+                else:
+                    print("\n⚠️ Usage: /rag <query>\n")
                 continue
 
-            if user_input.lower().startswith("/web "):
+            if cmd.startswith("/web "):
                 query = user_input[5:].strip()
                 if query:
-                    result = agent.search_web(query)
-                    print(f"\n{result}\n")
+                    print(f"\n{agent.search_web(query)}\n")
+                else:
+                    print("\n⚠️ Usage: /web <query>\n")
                 continue
 
-            # Normal chat
-            print(f"\n⏳ Recherche en cours...")
+            print("\n⏳ Recherche...")
             response = agent.chat(user_input)
-            print(f"\n🤖 {agent.agent_name}:\n{response}\n")
+            print(f"\n🔍 {agent.agent_name}:\n{response}\n")
 
         except KeyboardInterrupt:
             print("\n\n👋 Au revoir!")
             break
+        except Exception as e:
+            print(f"\n❌ Erreur inattendue: {e}\n")
+            logger.error("CLI error: %s", e, exc_info=True)
 
 
 if __name__ == "__main__":
