@@ -82,7 +82,7 @@ class KnowledgeGenerator:
             ("01_data_dictionary.md",        self._gen_data_dictionary),
             ("02_statistical_overview.md",    self._gen_statistical_overview),
             ("03_kpi_definitions.md",         self._gen_kpi_definitions),
-            ("04_nationality_analysis.md",    self._gen_nationality_analysis),
+            ("04_country of residence_analysis.md",    self._gen_country of residence_analysis),
             ("05_border_posts_reference.md",  self._gen_border_posts),
             ("06_regional_analysis.md",       self._gen_regional_analysis),
             ("07_temporal_trends.md",         self._gen_temporal_trends),
@@ -135,7 +135,7 @@ class KnowledgeGenerator:
 | # | Colonne | Type | Description |
 |---|---------|------|-------------|
 | 1 | statistiques_apf_id | UUID | Identifiant unique |
-| 2 | nationalite | String | Nationalité du voyageur ({df['nationalite'].nunique()} valeurs) |
+| 2 | nationalite | String | Pays de résidence du voyageur ({df['nationalite'].nunique()} valeurs) |
 | 3 | poste_frontiere | String | Point d'entrée ({df['poste_frontiere'].nunique()} postes) |
 | 4 | region | String | Région administrative marocaine ({df['region'].nunique()} régions) |
 | 5 | continent | String | Continent d'origine ({df['continent'].nunique()} valeurs) |
@@ -145,7 +145,7 @@ class KnowledgeGenerator:
 | 9 | tes | Integer | Touristes Étrangers Séjournistes |
 
 ## Valeurs de référence
-- **Nationalités (top 10)** : {nat_top}
+- **Pays de résidences (top 10)** : {nat_top}
 - **Postes (top 8)** : {pf_top}
 - **Régions** : {regions}
 - **Continents** : {continents}
@@ -155,7 +155,7 @@ class KnowledgeGenerator:
 - Préfixes postes : **A** = Aéroport, **P** = Port, **PF** = Poste Frontière terrestre
 - **MRE** = Marocains Résidant à l'Étranger (~5 millions de diaspora)
 - **TES** = Touristes Étrangers Séjournistes (non-marocains)
-- Chaque ligne = agrégat mensuel pour une combinaison (nationalité, poste, région, continent, voie)
+- Chaque ligne = agrégat mensuel pour une combinaison (pays de résidence, poste, région, continent, voie)
 - Granularité temporelle : **mensuelle**
 """
 
@@ -177,7 +177,7 @@ class KnowledgeGenerator:
         nat = nat.sort_values("total", ascending=False).head(15)
         nat["pct"] = (nat["total"] / self.total_all * 100).round(1)
         nat_t = df_to_md(nat.rename(columns={
-            "nationalite": "Nationalité", "mre": "MRE", "tes": "TES",
+            "nationalite": "Pays de résidence", "mre": "MRE", "tes": "TES",
             "total": "Total", "pct": "%"
         }))
 
@@ -205,7 +205,7 @@ class KnowledgeGenerator:
 
 {yearly_t}
 
-## Top 15 nationalités (toutes années confondues)
+## Top 15 pays de résidence (toutes années confondues)
 
 {nat_t}
 
@@ -257,8 +257,8 @@ class KnowledgeGenerator:
 - **Description** : Mesure la concentration saisonnière (>100 = mois fort, <100 = mois faible)
 - **Mois forts typiques** : Juillet, Août (MRE), Mars-Avril et Oct-Nov (TES)
 
-### 8. Indice de Concentration par Nationalité (ICN)
-- **Formule** : Herfindahl–Hirschman Index sur les parts par nationalité
+### 8. Indice de Concentration par Pays de résidence (ICN)
+- **Formule** : Herfindahl–Hirschman Index sur les parts par pays de résidence
 - **Description** : Mesure la diversification des marchés sources
 
 ### 9. Taux de Pénétration par Voie
@@ -290,7 +290,7 @@ class KnowledgeGenerator:
     # ===================================================================
     #  04 — Nationality Analysis
     # ===================================================================
-    def _gen_nationality_analysis(self) -> str:
+    def _gen_country of residence_analysis(self) -> str:
         df = self.df
 
         # Overall top 20
@@ -301,7 +301,7 @@ class KnowledgeGenerator:
         top20["pct"] = (top20["total"] / self.total_all * 100).round(1)
         top20["rank"] = range(1, 21)
         top20_t = df_to_md(top20[["rank", "nationalite", "mre", "tes", "total", "pct"]].rename(columns={
-            "rank": "#", "nationalite": "Nationalité", "mre": "MRE",
+            "rank": "#", "nationalite": "Pays de résidence", "mre": "MRE",
             "tes": "TES", "total": "Total", "pct": "%"
         }))
 
@@ -309,14 +309,14 @@ class KnowledgeGenerator:
         tes_top = nat.sort_values("tes", ascending=False).head(15).copy()
         tes_top["pct"] = (tes_top["tes"] / self.total_tes * 100).round(1)
         tes_t = df_to_md(tes_top[["nationalite", "tes", "pct"]].rename(columns={
-            "nationalite": "Nationalité", "tes": "TES", "pct": "% des TES"
+            "nationalite": "Pays de résidence", "tes": "TES", "pct": "% des TES"
         }))
 
         # Top MRE
         mre_top = nat.sort_values("mre", ascending=False).head(10).copy()
         mre_top["pct"] = (mre_top["mre"] / self.total_mre * 100).round(1)
         mre_t = df_to_md(mre_top[["nationalite", "mre", "pct"]].rename(columns={
-            "nationalite": "Nationalité", "mre": "MRE", "pct": "% des MRE"
+            "nationalite": "Pays de résidence", "mre": "MRE", "pct": "% des MRE"
         }))
 
         # Year over year for top 5
@@ -332,15 +332,15 @@ class KnowledgeGenerator:
         pivot_t = pivot.groupby(["year", "nationalite"])["total"].sum().unstack(fill_value=0)
         pivot_md = df_to_md(pivot_t.reset_index().rename(columns={"year": "Année"}))
 
-        return f"""# 🌍 Analyse par Nationalité — Arrivées au Maroc
+        return f"""# 🌍 Analyse par Pays de résidence — Arrivées au Maroc
 
 > Généré le {datetime.now().strftime("%Y-%m-%d %H:%M")}
 
 ## Résumé
-- **{df['nationalite'].nunique()} nationalités** représentées
+- **{df['nationalite'].nunique()} pays de résidence** représentées
 - **Total** : {fmt(self.total_all)} arrivées
 
-## Top 20 Nationalités (toutes catégories)
+## Top 20 Pays de résidences (toutes catégories)
 
 {top20_t}
 
@@ -348,18 +348,18 @@ class KnowledgeGenerator:
 
 {tes_t}
 
-## Top 10 — MRE par nationalité déclarée
+## Top 10 — MRE par pays de résidence déclarée
 
 {mre_t}
 
-## Évolution annuelle — Top 5 nationalités
+## Évolution annuelle — Top 5 pays de résidence
 
 {pivot_md}
 
 ## Observations clés
 - La France est historiquement le 1er marché source du Maroc (proximité, francophonie, diaspora)
 - L'Espagne bénéficie de la proximité géographique (détroit de Gibraltar)
-- Les marchés MRE sont dominés par les nationalités correspondant aux pays d'accueil de la diaspora (France, Espagne, Italie, Belgique, Pays-Bas, Allemagne)
+- Les marchés MRE sont dominés par les pays de résidence correspondant aux pays d'accueil de la diaspora (France, Espagne, Italie, Belgique, Pays-Bas, Allemagne)
 - Les marchés long-courrier (USA, Chine, Japon) représentent un potentiel de croissance
 """
 
@@ -572,11 +572,11 @@ Un indice > 100 signifie un mois supérieur à la moyenne. Un indice < 100 signi
         cont = cont.sort_values("total", ascending=False)
         cont["pct"] = (cont["total"] / self.total_all * 100).round(1)
         cont_t = df_to_md(cont[["continent", "nb_nat", "mre", "tes", "total", "pct"]].rename(columns={
-            "continent": "Continent", "nb_nat": "Nationalités",
+            "continent": "Continent", "nb_nat": "Pays de résidences",
             "mre": "MRE", "tes": "TES", "total": "Total", "pct": "%"
         }))
 
-        # Top nationality per continent
+        # Top country of residence per continent
         top_per_cont = df.groupby(["continent", "nationalite"]).agg(
             total=("tes", "sum")
         ).reset_index()
@@ -584,7 +584,7 @@ Un indice > 100 signifie un mois supérieur à la moyenne. Un indice < 100 signi
         top_per_cont = top_per_cont.groupby("continent").first().reset_index()
         top_per_cont = top_per_cont.sort_values("total", ascending=False)
         tpc_t = df_to_md(top_per_cont[["continent", "nationalite", "total"]].rename(columns={
-            "continent": "Continent", "nationalite": "1ère Nationalité TES", "total": "TES"
+            "continent": "Continent", "nationalite": "1ère Pays de résidence TES", "total": "TES"
         }))
 
         # Yearly by continent
@@ -604,7 +604,7 @@ Un indice > 100 signifie un mois supérieur à la moyenne. Un indice < 100 signi
 
 {cont_t}
 
-## Première nationalité TES par continent
+## Première pays de résidence TES par continent
 
 {tpc_t}
 
@@ -616,7 +616,7 @@ Un indice > 100 signifie un mois supérieur à la moyenne. Un indice < 100 signi
 - L'Europe domine largement les arrivées (proximité, accords aériens, diaspora)
 - Le continent africain représente un marché en croissance (coopération Sud-Sud)
 - Les marchés des Amériques et d'Asie sont des cibles de diversification stratégique
-- La catégorie "Autres" peut inclure des nationalités non classifiées ou rares
+- La catégorie "Autres" peut inclure des pays de résidence non classifiées ou rares
 """
 
     # ===================================================================
@@ -883,12 +883,12 @@ Collecter, valider, intégrer, analyser et diffuser les données statistiques to
             "poste_frontiere": "Poste Frontière", "mre": "MRE", "pct": "%"
         }))
 
-        # MRE by nationality
+        # MRE by country of residence
         mre_nat = df.groupby("nationalite")["mre"].sum().reset_index()
         mre_nat = mre_nat.sort_values("mre", ascending=False).head(15)
         mre_nat["pct"] = (mre_nat["mre"] / self.total_mre * 100).round(1)
         mre_nat_t = df_to_md(mre_nat.rename(columns={
-            "nationalite": "Nationalité (Pays de résidence)", "mre": "MRE", "pct": "%"
+            "nationalite": "Pays de résidence", "mre": "MRE", "pct": "%"
         }))
 
         peak = mre_month.loc[mre_month["mre"].idxmax()]
@@ -924,7 +924,7 @@ Les **MRE (Marocains Résidant à l'Étranger)** constituent une composante maje
 
 {mre_bp_t}
 
-## Top 15 nationalités déclarées par les MRE
+## Top 15 pays de résidence déclarées par les MRE
 
 {mre_nat_t}
 

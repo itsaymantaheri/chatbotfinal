@@ -59,7 +59,7 @@ CLASSIFIER_SYSTEM_PROMPT = """Tu es le cerveau de routage de STATOUR, la platefo
 
 Tu as 3 agents:
 
-ANALYTICS — Analyse les données du dataset interne (arrivées touristes, MRE, TES, postes frontières, nationalités, régions, continents, voies d'entrée). Le dataset couvre {min_year}–{max_year} UNIQUEMENT. Questions sur des chiffres, statistiques, graphiques, tendances, classements, top N, comparaisons dans cette période → ANALYTICS. Commandes / → ANALYTICS.
+ANALYTICS — Analyse les données du dataset interne (arrivées touristes, MRE, TES, postes frontières, pays de résidence, régions, continents, voies d'entrée). Le dataset couvre {min_year}–{max_year} UNIQUEMENT. Questions sur des chiffres, statistiques, graphiques, tendances, classements, top N, comparaisons dans cette période → ANALYTICS. Commandes / → ANALYTICS.
 
 RESEARCHER — Recherche sur internet (Tavily) + base documentaire (RAG). Actualités, stratégie, Vision 2030, contexte externe, données historiques HORS {min_year}–{max_year}, explications politiques/économiques, benchmarks internationaux, news, recommandations → RESEARCHER. Aussi quand l'utilisateur demande EXPLICITEMENT de chercher/search/googler → RESEARCHER.
 
@@ -72,11 +72,16 @@ REGLES STRICTES:
 1. Commandes / → TOUJOURS ANALYTICS
 2. Demande EXPLICITE de chercher/search/google/internet/tavily → TOUJOURS RESEARCHER
 3. Années HORS {min_year}–{max_year} → RESEARCHER
-4. Données/chiffres/graphiques/stats pour {min_year}–{max_year} → ANALYTICS
-5. Actualités/stratégie/contexte/pourquoi/news → RESEARCHER
+4. Données/chiffres/stats pour {min_year}–{max_year} (arrivées, MRE, TES, pays de résidence, régions, frontières, voies) → ANALYTICS
+5. Actualités/stratégie/contexte/pourquoi/news/benchmarks → RESEARCHER
 6. Salutations/aide/conversation → NORMAL
-7. FOLLOW-UP (réponse courte): → MEME agent que le précédent: {last_agent}
-8. Doute → {last_agent} si existe, sinon ANALYTICS
+7. GRAPHIQUE/CHART/VISUALISATION:
+   - Données INTERNES (arrivées Maroc, pays de résidence, régions, voies, {min_year}–{max_year}) → ANALYTICS
+   - Données EXTERNES (autres pays, monde, tendances globales, hors dataset) → RESEARCHER (pipeline automatique)
+   - FOLLOW-UP chart sur réponse ANALYTICS précédente → ANALYTICS
+   - FOLLOW-UP chart sur réponse RESEARCHER précédente → RESEARCHER (pipeline automatique)
+8. FOLLOW-UP court (continuation du même sujet) → MÊME agent: {last_agent}
+9. Doute → {last_agent} si existe, sinon ANALYTICS
 
 UN SEUL MOT: ANALYTICS ou RESEARCHER ou NORMAL"""
 
@@ -86,15 +91,23 @@ UN SEUL MOT: ANALYTICS ou RESEARCHER ou NORMAL"""
 # ══════════════════════════════════════════════════════════════════════════════
 
 NO_DATA_INDICATORS = [
+    # French — data genuinely absent from the dataset (reroute to researcher makes sense)
+    "aucun enregistrement", "aucune ligne", "aucune donnée", "aucun résultat",
+    "aucun résultat trouvé", "pas de données",
     "n'apparaît pas", "n'apparait pas", "n'existe pas",
-    "pas de données", "aucune donnée", "aucun résultat",
-    "not in the dataset", "no data", "not available",
-    "en dehors", "hors de la plage", "outside the range",
-    "pas dans le dataset", "non disponible", "ne contient pas",
-    "does not contain", "no results", "0 rows", "0 lignes",
-    "failed after", "données indisponibles",
-    "column not found", "colonne introuvable",
-    "keyerror", "key error",
+    "non disponible", "données non disponibles", "données indisponibles",
+    "ne contient pas", "pas dans le dataset", "hors de la plage",
+    "en dehors", "0 ligne", "0 lignes", "empty dataframe",
+    # English — data genuinely absent
+    "no data", "no records", "no rows", "no results", "not available",
+    "not in the dataset", "does not contain", "0 rows", "outside the range",
+]
+
+# Code execution failures — do NOT reroute (data exists, the generated code had a bug)
+_CODE_FAILURE_INDICATORS = [
+    "failed after", "code execution failed",
+    "keyerror", "key error", "column not found", "colonne introuvable",
+    "nameerror", "name error", "syntaxerror",
 ]
 
 
@@ -154,6 +167,12 @@ _FOLLOWUP_PHRASES = [
     "arrête de demander", "arrete de demander",
     "stop asking", "just answer", "réponds juste",
     "reponds juste", "what i want", "ce que je veux",
+    # Confirmation + do-all follow-ups
+    "fait moi tout", "fais moi tout", "fais tout", "fait tout",
+    "fait le tout", "fais le tout", "fait moi les", "fais moi les",
+    "fait moi ça", "fais moi ça", "fait ça", "fais ça",
+    "ok fait", "ok fais", "okay fait", "okay fais",
+    "oui fait", "oui fais", "vas-y fait", "allez fait",
 ]
 
 # Analytics keywords (fallback layer)
@@ -163,7 +182,7 @@ _ANALYTICS_KEYWORDS = [
     "graphe", "graphique", "chart", "courbe", "diagramme", "plot",
     "tableau", "table", "excel", "csv", "colonne",
     "arrivée", "arrivées", "touriste", "touristes", "nuitée",
-    "mre", "tes", "frontière", "aéroport", "nationalité",
+    "mre", "tes", "frontière", "aéroport", "pays de résidence",
     "région", "top ", "classement", "ranking",
     "tendance", "évolution", "croissance", "baisse", "hausse",
     "compare", "comparaison", "versus", "vs",
@@ -260,6 +279,11 @@ class Orchestrator:
         self.routing_history: List[Tuple[str, str, bool]] = []
         self.conversation_log: List[Tuple[str, str]] = []
 
+        # ── Session summary (ConversationSummaryBuffer for the classifier) ──
+        # Compresses old exchanges so the routing LLM always gets compact context.
+        self._session_summary: str = ""
+        self._last_summarized_at: int = 0   # message_count when last summarized
+
         # ── Dataset year range ──
         self.min_year, self.max_year = self._get_dataset_year_range()
 
@@ -309,20 +333,77 @@ class Orchestrator:
         return all(y < self.min_year or y > self.max_year for y in years)
 
     def _build_conversation_context(self) -> str:
-        """Build conversation context string for the LLM classifier."""
+        """
+        Build compact context for the LLM classifier.
+        Pattern: [rolling summary of old exchanges] + [last 3 exchanges verbatim].
+        Never dumps 20 raw messages — classifier only needs to know WHAT topic
+        is being discussed, not the full text of every prior response.
+        """
         if not self.conversation_log:
-            return "Aucune conversation précédente. Premier message."
+            return "Premier message — pas d'historique."
+
+        parts = []
+
+        # ── Rolling summary of older exchanges ──
+        if self._session_summary:
+            parts.append(f"Résumé session: {self._session_summary}")
+
+        # ── Last 3 exchanges verbatim (= 6 log entries) at 200 chars each ──
+        recent = self.conversation_log[-6:]
+        if recent:
+            lines = []
+            for role, text in recent:
+                short = text[:200] + "…" if len(text) > 200 else text
+                prefix = "USER" if role == "user" else f"{role.upper()}"
+                lines.append(f"  {prefix}: {short}")
+            parts.append("Échanges récents:\n" + "\n".join(lines))
+
+        return "\n\n".join(parts) if parts else "Premier message."
+
+    def _update_session_summary(self) -> None:
+        """
+        LLM-compress conversation_log entries older than the last 6 entries
+        into a rolling summary. Trims the log afterwards.
+        Triggered every 6 new messages to stay lightweight.
+        """
+        if len(self.conversation_log) <= 6:
+            return
+
+        to_summarize = self.conversation_log[:-6]  # everything except last 3 exchanges
 
         lines = []
-        # Use last 8 entries, with up to 300 chars each (was 120 — too short)
-        for role, text in self.conversation_log[-8:]:
-            short = text[:300] + "..." if len(text) > 300 else text
-            if role == "user":
-                lines.append(f"  USER: {short}")
-            else:
-                lines.append(f"  AGENT ({role}): {short}")
+        for i in range(0, len(to_summarize) - 1, 2):
+            u = to_summarize[i][1][:120].replace("\n", " ")
+            a_role = to_summarize[i + 1][0] if i + 1 < len(to_summarize) else "agent"
+            a_text = to_summarize[i + 1][1][:120].replace("\n", " ") if i + 1 < len(to_summarize) else ""
+            lines.append(f"User: {u}\n{a_role.upper()}: {a_text}")
 
-        return "Derniers échanges:\n" + "\n".join(lines)
+        exchanges_text = "\n---\n".join(lines)
+        prior = f"\nRésumé précédent: {self._session_summary}" if self._session_summary else ""
+
+        prompt = (
+            f"Résume ces échanges en 2-3 phrases. Inclus: données consultées "
+            f"(année, mois, métriques), analyses demandées, agents utilisés, "
+            f"graphiques générés.{prior}\n\n"
+            f"Échanges:\n{exchanges_text}\n\nRésumé concis (max 100 mots):"
+        )
+
+        try:
+            response = self.client.chat.completions.create(
+                model=self.deployment,
+                messages=[{"role": "user", "content": prompt}],
+                max_completion_tokens=150,
+            )
+            if response.choices and response.choices[0].message.content:
+                self._session_summary = response.choices[0].message.content.strip()
+                # Keep only the last 6 entries — older ones are now in the summary
+                self.conversation_log = self.conversation_log[-6:]
+                logger.info(
+                    "Session summary updated (%d chars), log trimmed to 6 entries",
+                    len(self._session_summary),
+                )
+        except Exception as e:
+            logger.debug("Session summarisation skipped: %s", e)
 
     # ══════════════════════════════════════════════════════════════════════
     # LAYER 1 — INSTANT RULES (zero latency, 100% reliable)
@@ -350,6 +431,10 @@ class Orchestrator:
             if phrase in msg:
                 return "researcher"
 
+        # NOTE: Chart/visualization keywords are NOT forced to analytics here.
+        # Whether a chart uses internal or external data is determined by the LLM (Layer 2).
+        # The two-phase researcher→analytics pipeline in _route_internal handles external charts.
+
         # ── Years outside dataset range → researcher ──
         years = self._years_in_message(user_message)
         if years and self._all_years_outside_range(years):
@@ -357,17 +442,27 @@ class Orchestrator:
 
         # ── Follow-up / short conversational replies → same agent ──
         if self.last_agent:
-            # Exact match follow-ups
+            # Exact match follow-ups (single words like "oui", "ok", "go")
             if msg in _FOLLOWUP_EXACT:
                 return self.last_agent
 
-            # Phrase-based follow-ups
-            for phrase in _FOLLOWUP_PHRASES:
-                if phrase in msg:
-                    return self.last_agent
+            # Message STARTS WITH a follow-up word + is short (≤ 6 words)
+            # Handles "ok fait moi tous", "oui vas-y tout", "okay donne tout", etc.
+            first_word = msg.split()[0] if msg.split() else ""
+            if first_word in _FOLLOWUP_EXACT and len(msg.split()) <= 6:
+                return self.last_agent
 
-            # Very short message (1-4 words) after active conversation
-            if len(msg.split()) <= 4 and self.message_count > 0:
+            # Phrase-based follow-ups — but skip if message has analytics keywords.
+            # "donne moi le top 5 des nationalites" must go to analytics, not stay on
+            # normal just because "donne moi" is in _FOLLOWUP_PHRASES.
+            has_analytics_kw = any(kw in msg for kw in _ANALYTICS_KEYWORDS)
+            if not has_analytics_kw:
+                for phrase in _FOLLOWUP_PHRASES:
+                    if phrase in msg:
+                        return self.last_agent
+
+            # Very short message (1-4 words) — only follow-up if no analytics intent
+            if len(msg.split()) <= 4 and self.message_count > 0 and not has_analytics_kw:
                 return self.last_agent
 
         # ── Not obvious — needs LLM ──
@@ -597,8 +692,13 @@ class Orchestrator:
     # ══════════════════════════════════════════════════════════════════════
 
     def _should_reroute_to_researcher(self, response: str) -> bool:
-        """Check if analytics response indicates missing data."""
+        """Check if analytics response indicates data genuinely absent from the dataset.
+        Does NOT return True for code execution failures — those should not be rerouted
+        because the data exists; only the generated code had a bug.
+        """
         resp_lower = response.lower()
+        if any(ind in resp_lower for ind in _CODE_FAILURE_INDICATORS):
+            return False  # code crash ≠ missing data — never reroute
         return any(ind in resp_lower for ind in NO_DATA_INDICATORS)
 
     # ══════════════════════════════════════════════════════════════════════
@@ -642,28 +742,69 @@ class Orchestrator:
         response = ""
         rerouted = False
 
+        # ── Detect chart/visualization request ──
+        _CHART_KW = ["chart", "graphe", "graphique", "visualis", "courbe",
+                     "diagramme", "histogram", "heatmap", "plot", "trace", "affiche"]
+        is_chart_request = any(kw in user_message.lower() for kw in _CHART_KW)
+
         # ── Execute ──
         try:
             if agent_key == "analytics":
-                response = self.analytics_agent.chat(user_message)
+                # Always inject last researcher context when switching FROM researcher.
+                # No reference-word check — any analytics request after researcher needs context.
+                actual_message = user_message
+                if self.last_agent == "researcher":
+                    prev_researcher = [
+                        t for r, t in self.conversation_log if r == "researcher"
+                    ]
+                    if prev_researcher:
+                        ctx = prev_researcher[-1][:800]
+                        actual_message = (
+                            f"{user_message}\n\n"
+                            f"[Contexte des recherches précédentes du Chercheur STATOUR:\n"
+                            f"{ctx}]"
+                        )
 
-                # Auto-reroute if analytics can't answer
-                if self._should_reroute_to_researcher(response):
-                    logger.info(
-                        "Auto-rerouting to researcher (data not found)"
-                    )
-                    web_response = self.researcher_agent.chat(user_message)
-                    response = (
-                        f"📊 {response}\n\n"
-                        f"🔍 **Recherche web complémentaire:**\n"
-                        f"{web_response}"
-                    )
+                response = self.analytics_agent.chat(actual_message)
+
+                # Auto-reroute to researcher if analytics found no data in the dataset.
+                # EXCEPTION: chart requests never reroute — researcher cannot render charts.
+                # Analytics must produce the chart even with partial/limited data.
+                if self._should_reroute_to_researcher(response) and not is_chart_request:
+                    logger.info("Auto-rerouting to researcher (no data in dataset)")
+                    response = self.researcher_agent.chat(user_message)
                     rerouted = True
-                    agent_icon = "📊🔍"
-                    agent_name = "Analyste + Chercheur"
+                    agent_key = "researcher"
+                    agent_icon = "🔍"
+                    agent_name = "Chercheur Tourisme"
 
             elif agent_key == "researcher":
                 response = self.researcher_agent.chat(user_message)
+
+                # Two-phase pipeline: researcher gathers external data → analytics renders chart.
+                # This handles "chart des tendances mondiales", "chart Maroc vs Espagne", etc.
+                if is_chart_request and response and "⚠️" not in response:
+                    logger.info(
+                        "Chart request with external data — handing off to analytics for rendering"
+                    )
+                    chart_msg = (
+                        f"{user_message}\n\n"
+                        f"[Données collectées par le Chercheur STATOUR pour ce graphique:\n"
+                        f"{response[:1200]}\n\n"
+                        f"Génère le graphique en Python à partir de ces données. "
+                        f"Si les données sont sous forme de texte, crée un DataFrame Python "
+                        f"avec des listes (pd.DataFrame({{'col': [...], 'val': [...]}})) — "
+                        f"n'essaie pas de charger des fichiers.]"
+                    )
+                    chart_response = self.analytics_agent.chat(chart_msg)
+                    if chart_response and "⚠️ No response" not in chart_response:
+                        # Keep researcher info in response header, replace body with chart
+                        response = chart_response
+                        agent_key = "analytics"
+                        agent_icon = "📊"
+                        agent_name = "Analyste de Données"
+                        rerouted = True
+                        logger.info("Two-phase chart pipeline complete (researcher→analytics)")
 
             else:
                 response = self.normal_agent.chat(user_message)
@@ -688,6 +829,11 @@ class Orchestrator:
         # Keep conversation log bounded (30 entries, was 20)
         if len(self.conversation_log) > 30:
             self.conversation_log = self.conversation_log[-30:]
+
+        # ── ConversationSummaryBuffer: compress every 6 exchanges ──
+        if self.message_count - self._last_summarized_at >= 6:
+            self._update_session_summary()
+            self._last_summarized_at = self.message_count
 
         self.routing_history.append((user_message, agent_key, rerouted))
 

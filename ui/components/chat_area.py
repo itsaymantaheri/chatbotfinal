@@ -78,8 +78,8 @@ def render_welcome():
         {
             "icon": "📊",
             "title": "Analyser les arrivées",
-            "desc": "Top 10 nationalités en 2024",
-            "query": "Quelles sont les top 10 nationalités de touristes en 2024?",
+            "desc": "Top 10 pays de résidence en 2024",
+            "query": "Quelles sont les top 10 pays de résidence des touristes en 2024?",
         },
         {
             "icon": "🔍",

@@ -213,13 +213,30 @@ class ResearcherAgent(BaseAgent):
     # ──────────────────────────────────────────────────────────────────────
 
     def _ensure_vectorstore(self) -> None:
-        """Build vectorstore if empty."""
+        """Build vectorstore if empty or if documents have been updated since last build."""
+        import os, glob as _glob
         if not self.rag:
             return
 
         try:
             stats = self.rag.get_stats()
-            if stats["total_chunks"] == 0:
+            needs_rebuild = stats["total_chunks"] == 0
+
+            # Also rebuild if any .md document is newer than the vectorstore sqlite file
+            if not needs_rebuild:
+                vs_db = os.path.join(stats.get("vectorstore_path", ""), "chroma.sqlite3")
+                if os.path.exists(vs_db):
+                    vs_mtime = os.path.getmtime(vs_db)
+                    doc_dir = os.path.join(
+                        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "knowledge_base", "documents"
+                    )
+                    md_files = _glob.glob(os.path.join(doc_dir, "*.md"))
+                    if any(os.path.getmtime(f) > vs_mtime for f in md_files):
+                        logger.info("Documents updated since last build — rebuilding vectorstore")
+                        needs_rebuild = True
+
+            if needs_rebuild:
                 logger.info("Building vector store...")
                 result = self.rag.build_vectorstore(force_rebuild=True)
                 logger.info("Vectorstore: %s", result.get("message", "done"))
@@ -400,11 +417,13 @@ class ResearcherAgent(BaseAgent):
                 )
                 if rag_results:
                     rag_text = "\n".join(
-                        f"- [{r.get('source', '?')}]: "
+                        f"- [APF — base interne STATOUR]: "
                         f"{r.get('content', '')[:SNIPPET_LENGTH]}"
                         for r in rag_results
                     )
-                    context_parts.append(f"DOCS:\n{rag_text}")
+                    context_parts.append(
+                        f"DOCS (base interne — table APF, statistiques d'arrivées Maroc):\n{rag_text}"
+                    )
                     logger.debug(
                         "RAG search: %d results for '%s'",
                         len(rag_results), search_query[:50],

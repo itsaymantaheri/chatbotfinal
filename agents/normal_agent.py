@@ -41,12 +41,19 @@ logger = get_logger("statour.normal")
 # Greeting / Farewell Detection (handled at agent level for fast response)
 # ══════════════════════════════════════════════════════════════════════════════
 
-# Exact-match greetings (lowercase)
-_GREETINGS = frozenset({
-    "bonjour", "bonsoir", "salut", "salam", "hello", "hi", "hey",
-    "coucou", "bjr", "bsr", "yo", "hola", "good morning", "good evening",
+# Greetings split by language — used to pick the correct response WITHOUT calling detect_language,
+# because detect_language("Salut") → "en" (greetings are not in the French grammar-word markers).
+_FR_GREETINGS = frozenset({
+    "bonjour", "bonsoir", "salut", "salam", "coucou",
+    "bjr", "bsr", "yo", "hola",  # colloquial / ambiguous → default FR for STATOUR context
+})
+_EN_GREETINGS = frozenset({
+    "hello", "hi", "hey", "good morning", "good evening",
+})
+_AR_GREETINGS = frozenset({
     "مرحبا", "السلام عليكم", "سلام", "اهلا",
 })
+_GREETINGS = _FR_GREETINGS | _EN_GREETINGS | _AR_GREETINGS
 
 # Exact-match farewells (lowercase)
 _FAREWELLS = frozenset({
@@ -65,7 +72,8 @@ _THANKS = frozenset({
 _GREETING_RESPONSES = {
     "fr": (
         "Bonjour ! 👋 Je suis l'Assistant Général de STATOUR, "
-        "la plateforme statistique du Ministère du Tourisme du Maroc.\n\n"
+        "la plateforme statistique du Ministère du Tourisme, "
+        "de l'Artisanat et de l'Économie Sociale du Maroc.\n\n"
         "Je peux vous aider avec :\n"
         "• 📊 Des questions sur les données touristiques\n"
         "• 🔍 Des recherches sur l'actualité du tourisme\n"
@@ -170,24 +178,36 @@ class NormalAgent(BaseAgent):
             Quick response string, or None if LLM is needed.
         """
         msg = message.lower().strip()
-        lang = detect_language(message)
+
+        # ── Determine language for greeting/farewell/thanks ──
+        # We do NOT use detect_language() here because greetings like "Salut",
+        # "Bonjour", "Salam" are not in the grammar-word markers → would return "en".
+        # Instead, look up the word in language-specific sets.
+        def _greeting_lang(word: str) -> str:
+            if word in _AR_GREETINGS:
+                return "ar"
+            if word in _EN_GREETINGS:
+                return "en"
+            return "fr"  # Default: French (STATOUR primary language)
 
         # Exact match greetings
         if msg in _GREETINGS:
-            return _GREETING_RESPONSES.get(lang, _GREETING_RESPONSES["fr"])
+            return _GREETING_RESPONSES[_greeting_lang(msg)]
 
         # Exact match farewells
         if msg in _FAREWELLS:
+            lang = detect_language(message)
             return _FAREWELL_RESPONSES.get(lang, _FAREWELL_RESPONSES["fr"])
 
         # Exact match thanks
         if msg in _THANKS:
+            lang = detect_language(message)
             return _THANKS_RESPONSES.get(lang, _THANKS_RESPONSES["fr"])
 
         # Greeting with extra words (e.g., "bonjour comment ça va")
         words = msg.split()
         if len(words) <= 5 and words[0] in _GREETINGS:
-            return _GREETING_RESPONSES.get(lang, _GREETING_RESPONSES["fr"])
+            return _GREETING_RESPONSES[_greeting_lang(words[0])]
 
         return None
 

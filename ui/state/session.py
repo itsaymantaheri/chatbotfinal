@@ -52,6 +52,13 @@ class Message:
         self.timestamp = timestamp or datetime.now().isoformat()
 
     def to_dict(self) -> Dict[str, Any]:
+        # Derive a relative chart_url from the absolute chart_path so the
+        # frontend can reload charts when revisiting old conversations.
+        chart_url = (
+            "/charts/" + os.path.basename(self.chart_path)
+            if self.chart_path and os.path.exists(self.chart_path)
+            else None
+        )
         return {
             "role": self.role,
             "content": self.content,
@@ -59,6 +66,7 @@ class Message:
             "agent_icon": self.agent_icon,
             "agent_name": self.agent_name,
             "chart_path": self.chart_path,
+            "chart_url": chart_url,
             "rerouted": self.rerouted,
             "classification_time_ms": self.classification_time_ms,
             "total_time_ms": self.total_time_ms,
@@ -67,7 +75,9 @@ class Message:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Message":
-        return cls(**data)
+        # chart_url is a computed field in to_dict(), not a constructor param — strip it
+        d = {k: v for k, v in data.items() if k != "chart_url"}
+        return cls(**d)
 
 
 class Conversation:

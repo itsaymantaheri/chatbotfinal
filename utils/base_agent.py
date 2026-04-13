@@ -47,7 +47,7 @@ from functools import wraps
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from openai import AzureOpenAI
+from openai import AzureOpenAI, AuthenticationError, RateLimitError, APIConnectionError
 from config.settings import (
     AZURE_OPENAI_API_KEY,
     AZURE_OPENAI_ENDPOINT,
@@ -116,6 +116,8 @@ def get_shared_client() -> AzureOpenAI:
             api_key=AZURE_OPENAI_API_KEY,
             azure_endpoint=AZURE_OPENAI_ENDPOINT,
             api_version=AZURE_OPENAI_API_VERSION,
+            timeout=120.0,   # HTTP timeout — reasoning models need ~60-90s for complex code generation
+            max_retries=0,   # Retries managed manually per-agent
         )
         logger.info(
             "Shared AzureOpenAI client created (endpoint: %s)",
@@ -224,17 +226,20 @@ def _convert_system_to_developer(
 def _prepare_messages(messages: List[Dict[str, str]]) -> List[Dict[str, str]]:
     """
     Prepare messages for the API call.
-    Converts system role if the model doesn't support it.
+    - Strips internal meta-keys (e.g. _is_summary) not accepted by the API.
+    - Converts system role if the model doesn't support it.
 
     Args:
         messages: Original message list.
 
     Returns:
-        Prepared message list.
+        Prepared message list (only 'role' and 'content' keys).
     """
+    # Strip any internal meta-keys — the API only accepts role + content
+    clean = [{"role": m["role"], "content": m["content"]} for m in messages]
     if _should_skip_system_role():
-        return _convert_system_to_developer(messages)
-    return messages
+        return _convert_system_to_developer(clean)
+    return clean
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -457,6 +462,10 @@ class BaseAgent:
             {"role": "system", "content": self.system_prompt}
         ]
 
+        # Rolling summary of older exchanges (ConversationSummaryBuffer pattern)
+        # When history grows large, old messages are compressed here instead of dropped.
+        self._history_summary: str = ""
+
         logger.info(
             "%s initialized (temp=%.1f, max_tokens=%d, reasoning_model=%s)",
             self.agent_name,
@@ -469,43 +478,157 @@ class BaseAgent:
     # History Management (token-aware)
     # ──────────────────────────────────────────────────────────────────────
 
-    def _trim_history(self) -> None:
-        """
-        Trim conversation history by both message count AND character budget.
+    # ──────────────────────────────────────────────────────────────────────
+    # Context Summarization (ConversationSummaryBuffer pattern)
+    # ──────────────────────────────────────────────────────────────────────
 
-        Strategy:
-        1. First, enforce hard cap on message count.
-        2. Then, remove oldest messages until under character budget.
-        3. Always preserves the system prompt (index 0).
-        4. Always keeps at least 1 user+assistant pair (indices 0, -2, -1).
-        """
-        # Step 1: Hard cap on message count
-        max_with_system = self._max_history_messages + 1
-        if len(self.conversation_history) > max_with_system:
-            system = self.conversation_history[0]
-            recent = self.conversation_history[-self._max_history_messages:]
-            self.conversation_history = [system] + recent
-            logger.debug(
-                "%s: Trimmed to %d messages (count cap)",
-                self.agent_name, len(self.conversation_history),
-            )
+    # Keep this many recent messages verbatim — gives full fidelity for
+    # immediate follow-ups. Everything older is compressed into a summary.
+    _VERBATIM_KEEP = 6  # = last 3 user+assistant exchanges
 
-        # Step 2: Character budget trimming
-        total_chars = sum(
-            len(m["content"]) for m in self.conversation_history[1:]
+    def _compress_old_messages(self, messages: List[Dict[str, str]]) -> str:
+        """
+        Summarise a list of old messages into a compact string using the LLM.
+        Falls back to a simple text extraction if the LLM call fails.
+        """
+        if not messages:
+            return self._history_summary
+
+        # Build a compact text of the exchanges to compress
+        lines = []
+        for m in messages:
+            role = "User" if m["role"] == "user" else "Agent"
+            # Strip code blocks — they don't summarise well
+            content = re.sub(r"```[\s\S]*?```", "[code]", m["content"])
+            lines.append(f"{role}: {content[:300]}")
+        exchanges_text = "\n".join(lines)
+
+        prior = f"\nRésumé précédent: {self._history_summary}" if self._history_summary else ""
+        prompt = (
+            f"Résume ces échanges entre un utilisateur et un assistant analytique "
+            f"en 2-3 phrases. Inclus: données consultées, analyses demandées, "
+            f"résultats clés, visualisations générées.{prior}\n\n"
+            f"Échanges:\n{exchanges_text}\n\n"
+            f"Résumé (max 120 mots, en français):"
         )
 
-        trimmed_count = 0
-        while total_chars > self._max_history_chars and len(self.conversation_history) > 3:
-            removed = self.conversation_history.pop(1)
-            total_chars -= len(removed["content"])
-            trimmed_count += 1
-
-        if trimmed_count > 0:
-            logger.debug(
-                "%s: Trimmed %d messages (char budget: %d/%d)",
-                self.agent_name, trimmed_count, total_chars, self._max_history_chars,
+        try:
+            response = self.client.chat.completions.create(
+                model=self.deployment,
+                messages=[{"role": "user", "content": prompt}],
+                max_completion_tokens=180,
             )
+            if response.choices and response.choices[0].message.content:
+                return response.choices[0].message.content.strip()
+        except Exception as e:
+            logger.debug("%s: Summarisation failed: %s", self.agent_name, e)
+
+        # Fallback: extract key sentences manually
+        fallback = " | ".join(
+            m["content"][:80].replace("\n", " ")
+            for m in messages
+            if m["role"] == "user"
+        )
+        return (self._history_summary + " | " + fallback).strip(" |")
+
+    def _inject_summary_into_history(self) -> None:
+        """
+        Replace the oldest messages with a single synthetic exchange that
+        carries the compressed summary. The model sees it as prior context.
+        """
+        if not self._history_summary:
+            return
+        system = self.conversation_history[0]
+        # Find where real (non-summary) messages start
+        rest = [
+            m for m in self.conversation_history[1:]
+            if not m.get("_is_summary")
+        ]
+        summary_pair = [
+            {
+                "role": "user",
+                "content": f"[Résumé de la conversation précédente: {self._history_summary}]",
+                "_is_summary": True,
+            },
+            {
+                "role": "assistant",
+                "content": "[Contexte pris en compte pour la suite.]",
+                "_is_summary": True,
+            },
+        ]
+        self.conversation_history = [system] + summary_pair + rest
+
+    def _trim_history(self) -> None:
+        """
+        ConversationSummaryBuffer strategy:
+        1. Keep last _VERBATIM_KEEP messages at full fidelity.
+        2. Compress older messages into a rolling LLM summary.
+        3. Re-inject the summary as a synthetic exchange at the top.
+        4. Enforce character budget as a final safety net.
+
+        Result: the model always sees [system] + [summary context] + [last 3 exchanges]
+        regardless of how long the conversation has been.
+        """
+        import re as _re
+
+        max_with_system = self._max_history_messages + 1
+
+        # ── Step 1: Remove existing summary messages from history body ──
+        # We rebuild them fresh below so they don't accumulate.
+        real_messages = [
+            m for m in self.conversation_history[1:]
+            if not m.get("_is_summary")
+        ]
+
+        # ── Step 2: Compress when above threshold ──
+        if len(real_messages) > max_with_system:
+            to_compress = real_messages[:-self._VERBATIM_KEEP]
+            recent      = real_messages[-self._VERBATIM_KEEP:]
+
+            new_summary = self._compress_old_messages(to_compress)
+            if new_summary:
+                self._history_summary = new_summary
+                logger.debug(
+                    "%s: Compressed %d messages → summary (%d chars)",
+                    self.agent_name, len(to_compress), len(new_summary),
+                )
+
+            real_messages = recent
+
+        # ── Step 3: Rebuild history = system + summary pair + recent ──
+        system = self.conversation_history[0]
+        if self._history_summary:
+            summary_pair = [
+                {
+                    "role": "user",
+                    "content": (
+                        f"[Résumé des échanges précédents: {self._history_summary}]"
+                    ),
+                    "_is_summary": True,
+                },
+                {
+                    "role": "assistant",
+                    "content": "[Contexte pris en compte.]",
+                    "_is_summary": True,
+                },
+            ]
+            self.conversation_history = [system] + summary_pair + real_messages
+        else:
+            self.conversation_history = [system] + real_messages
+
+        # ── Step 4: Character budget safety net (removes oldest real msg) ──
+        total_chars = sum(
+            len(m["content"]) for m in self.conversation_history
+            if not m.get("_is_summary") and m["role"] != "system"
+        )
+        while total_chars > self._max_history_chars and len(self.conversation_history) > 3:
+            for i, m in enumerate(self.conversation_history):
+                if not m.get("_is_summary") and m["role"] != "system":
+                    total_chars -= len(m["content"])
+                    self.conversation_history.pop(i)
+                    break
+            else:
+                break
 
     # ──────────────────────────────────────────────────────────────────────
     # API Call Kwargs Builder
@@ -583,6 +706,40 @@ class BaseAgent:
             response = self.client.chat.completions.create(**kwargs)
             return self._extract_response_content(response)
 
+        except AuthenticationError:
+            # 401 — bad key or endpoint; retrying is pointless
+            logger.critical(
+                "%s: Azure OpenAI authentication failed (401) — check AZURE_OPENAI_API_KEY in .env",
+                self.agent_name,
+            )
+            return None
+
+        except RateLimitError:
+            # 429 — back off, don't hammer the API
+            logger.warning(
+                "%s: Azure OpenAI rate limit (429) — backing off 10s",
+                self.agent_name,
+            )
+            time.sleep(10)
+            return None
+
+        except APIConnectionError as e:
+            # Network-level failure (DNS, TCP drop, etc.) — usually transient, retry once
+            logger.warning(
+                "%s: Azure OpenAI connection error — %s — retrying once in 3s",
+                self.agent_name, str(e)[:120],
+            )
+            time.sleep(3)
+            try:
+                response = self.client.chat.completions.create(**kwargs)
+                return self._extract_response_content(response)
+            except Exception as retry_e:
+                logger.error(
+                    "%s: Retry after connection error also failed: %s",
+                    self.agent_name, str(retry_e)[:120],
+                )
+                return None
+
         except Exception as e:
             error_str = str(e).lower()
 
@@ -603,6 +760,36 @@ class BaseAgent:
                 exc_info=True,
             )
             return None
+
+    def _stream_llm(
+        self,
+        messages: Optional[List[Dict[str, str]]] = None,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+    ):
+        """
+        Stream tokens from Azure OpenAI.
+
+        Yields:
+            str tokens as they arrive, then raises StopIteration.
+            On error, yields nothing and the caller gets an empty generator.
+        """
+        from typing import Generator
+        msgs = messages if messages is not None else self.conversation_history
+        temp = temperature if temperature is not None else self.temperature
+        tokens = max_tokens if max_tokens is not None else self.max_tokens
+
+        kwargs = self._build_api_kwargs(msgs, temp, tokens)
+        kwargs["stream"] = True
+
+        try:
+            stream = self.client.chat.completions.create(**kwargs)
+            for chunk in stream:
+                if chunk.choices and chunk.choices[0].delta.content:
+                    yield chunk.choices[0].delta.content
+        except Exception as e:
+            logger.warning("%s: Stream error: %s", self.agent_name, str(e)[:120])
+            return
 
     def _extract_response_content(self, response) -> Optional[str]:
         """Extract and validate text content from an API response."""

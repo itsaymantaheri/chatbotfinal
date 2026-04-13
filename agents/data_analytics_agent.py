@@ -20,7 +20,7 @@ Usage:
     from agents.data_analytics_agent import DataAnalyticsAgent
 
     agent = DataAnalyticsAgent()
-    response = agent.chat("Top 5 nationalités en 2024")
+    response = agent.chat("Top 5 pays de résidence en 2024")
     response = agent.chat("Montre l'évolution mensuelle")
 """
 
@@ -64,6 +64,35 @@ logger = get_logger("statour.analytics")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
+# Markdown Table Helper (injected into sandbox as `to_md`)
+# ══════════════════════════════════════════════════════════════════════════════
+
+def _df_to_markdown(df) -> str:
+    """
+    Convert a DataFrame to a clean markdown table string.
+    Automatically formats numeric columns with thousands separators.
+    Trailing newline ensures consecutive tables are visually separated.
+    Called inside sandboxed code via: print(to_md(result))
+    """
+    import pandas as _pd
+    df = df.copy()
+
+    # Format numeric columns with commas
+    for col in df.select_dtypes(include="number").columns:
+        df[col] = df[col].apply(lambda x: f"{int(x):,}" if _pd.notna(x) else "")
+
+    # Build markdown table
+    headers = "| " + " | ".join(str(c) for c in df.columns) + " |"
+    separator = "| " + " | ".join(":---" for _ in df.columns) + " |"
+    rows = "\n".join(
+        "| " + " | ".join(str(v) for v in row) + " |"
+        for _, row in df.iterrows()
+    )
+    # Trailing \n so that consecutive print(to_md(...)) calls have a blank line between them
+    return f"{headers}\n{separator}\n{rows}\n"
+
+
+# ══════════════════════════════════════════════════════════════════════════════
 # Constants
 # ══════════════════════════════════════════════════════════════════════════════
 
@@ -104,6 +133,20 @@ BLOCKED_KEYWORDS = [
     "requests.get", "requests.post",
 ]
 
+# Safe import whitelist — only data-science modules allowed in sandbox
+_ALLOWED_IMPORTS = {
+    "pandas", "numpy", "plotly", "plotly.express", "plotly.graph_objects",
+    "plotly.graph_objs", "math", "statistics", "datetime", "collections",
+    "itertools", "functools", "re", "json", "csv", "io", "copy",
+}
+
+def _safe_import(name, *args, **kwargs):
+    """Restricted __import__ that only allows safe data-science modules."""
+    top = name.split(".")[0]
+    if top in _ALLOWED_IMPORTS or name in _ALLOWED_IMPORTS:
+        return __import__(name, *args, **kwargs)
+    raise ImportError(f"Module '{name}' is not allowed in the analytics sandbox.")
+
 # Restricted builtins whitelist for exec sandbox
 SAFE_BUILTINS = {
     "abs": abs, "all": all, "any": any, "bool": bool,
@@ -116,6 +159,7 @@ SAFE_BUILTINS = {
     "str": str, "sum": sum, "tuple": tuple, "type": type,
     "zip": zip,
     "True": True, "False": False, "None": None,
+    "__import__": _safe_import,  # allow safe imports (pandas, numpy, plotly...)
     # Note: print is injected separately as safe_print
 }
 
@@ -524,13 +568,13 @@ class DataAnalyticsAgent(BaseAgent):
             f"SCHEMAS:\n{schemas_text}\n\n"
             f"{values_text}\n\n"
             f"PRE-LOADED LIBRARIES: {libraries}, MONTH_NAMES_FR\n"
-            f"SAVE CHARTS TO: fig.write_html('CHART_PATH')\n\n"
+            f"CHART PATH PLACEHOLDER: use fig.write_html('CHART_PATH') — only when chart is requested.\n\n"
             f"CRITICAL REMINDERS:\n"
             f"- 'df' is already loaded. Do NOT read files. Do NOT import.\n"
             f"- Use EXACT column names from schema.\n"
             f"- Use EXACT values from SAMPLE VALUES for filtering.\n"
-            f"- Always print() results. Always create a Plotly chart.\n"
-            f"- Save chart with: fig.write_html('CHART_PATH')"
+            f"- Always print() results.\n"
+            f"- Only call fig.write_html('CHART_PATH') when a chart is explicitly requested."
         )
 
     def _refresh_system_prompt(self) -> None:
@@ -659,11 +703,28 @@ class DataAnalyticsAgent(BaseAgent):
             "pd": pd,
             "np": np,
             "MONTH_NAMES_FR": MONTH_NAMES_FR,
+            "months_fr": MONTH_NAMES_FR,   # alias — model sometimes uses this name
+            # Helper: renders a DataFrame as a markdown table string
+            "to_md": _df_to_markdown,
         }
 
-        if PLOTLY_AVAILABLE:
-            exec_globals["px"] = px
-            exec_globals["go"] = go
+        # Always inject plotly directly — don't rely on module-level PLOTLY_AVAILABLE flag
+        # which can be False due to import timing issues or environment quirks.
+        try:
+            import plotly.express as _px
+            import plotly.graph_objects as _go
+            exec_globals["px"] = _px
+            exec_globals["go"] = _go
+        except ImportError:
+            logger.warning("Plotly not available; chart generation will fail")
+
+        # ── Prepend critical helpers to the code so they're always defined ──
+        # Prevents NameError on months_fr even if the model forgets to define it
+        code_preamble = (
+            "months_fr = MONTH_NAMES_FR\n"
+            "MONTHS = MONTH_NAMES_FR\n"
+        )
+        code = code_preamble + code
 
         # ── Execute ──
         result = execute_code_safe(code, exec_globals, EXEC_TIMEOUT_SECONDS)
@@ -672,6 +733,14 @@ class DataAnalyticsAgent(BaseAgent):
         if os.path.exists(chart_path):
             result["chart_path"] = chart_path
             logger.debug("Chart generated: %s", chart_filename)
+            # Chart was generated successfully — clear the error (it may be from
+            # post-chart code like a summary print that doesn't affect the output)
+            if result.get("error"):
+                logger.info(
+                    "Chart generated despite error '%s' — treating as success",
+                    result["error"][:80],
+                )
+                result["error"] = None
 
         return result
 
@@ -690,7 +759,7 @@ class DataAnalyticsAgent(BaseAgent):
         data_kw = [
             "graphique", "chart", "graph", "top", "nombre", "number",
             "combien", "how many", "total", "evolution", "trend",
-            "poste", "nationalite", "nationalité", "region", "région",
+            "poste", "nationalite", "pays de résidence", "region", "région",
             "mre", "tes", "donne", "give", "montre", "show",
             "liste", "list", "analyse", "analyze", "calcul",
         ]
@@ -728,6 +797,19 @@ class DataAnalyticsAgent(BaseAgent):
 
         fix_msg = (
             f"The code produced this error:\n{error}\n\n"
+        )
+
+        # ── NameError: spell out the undefined variable explicitly ──
+        import re as _re
+        name_match = _re.search(r"NameError: name '(\w+)' is not defined", error)
+        if name_match:
+            undef_var = name_match.group(1)
+            fix_msg += (
+                f"⚠️  '{undef_var}' does not exist in the execution environment.\n"
+                f"    Each run starts FRESH — you must define '{undef_var}' inside your code.\n\n"
+            )
+
+        fix_msg += (
             f"Available columns: {list(active_df.columns)}\n"
             f"Column dtypes: {dict(active_df.dtypes.astype(str))}\n\n"
             f"Sample values for text columns:\n"
@@ -738,8 +820,20 @@ class DataAnalyticsAgent(BaseAgent):
             fix_msg += f"  {col}: {uniques}\n"
 
         fix_msg += (
-            "\nFix the code. Return ONLY a corrected ```python block. "
-            "Use EXACT column names and EXACT values from above."
+            "\nReturn the COMPLETE corrected code as a single ```python block.\n"
+            "CRITICAL: Each execution starts FRESH — no intermediate variables survive between attempts.\n"
+            "You MUST redefine ALL variables (df_monthly, df_mre, grouped, etc.) from scratch in the new block.\n"
+            "Do NOT write partial fixes — write the full code from start to finish.\n"
+            "\nRules:\n"
+            "- Use EXACT column names and EXACT values from above.\n"
+            "- Pre-loaded variables: df, pd, np, px (plotly.express), go (plotly.graph_objects), to_md, months_fr (=MONTH_NAMES_FR).\n"
+            "- Do NOT use import statements — all libraries are already available.\n"
+            "- Do NOT use globals(), locals(), getattr(), setattr(), eval(), exec(), open().\n"
+            "- NEVER index with integers like df[0] or series[0] — use df.iloc[0] or df['column_name'].\n"
+            "- When grouping/pivoting: access columns by name, not by position.\n"
+            "- Print DataFrames with: print(to_md(result)) — never use to_string().\n"
+            "- Save chart with: fig.write_html('CHART_PATH')\n"
+            "- Always call print() on results.\n"
         )
 
         return fix_msg
@@ -748,23 +842,120 @@ class DataAnalyticsAgent(BaseAgent):
     # Format Success Response
     # ──────────────────────────────────────────────────────────────────────
 
+    @staticmethod
+    def _clean_response_text(text: str, is_exec_output: bool = False) -> str:
+        """
+        Clean LLM text or exec output before showing to user.
+        Removes script/code references and fixes display labels.
+        Applied to BOTH text_part and exec_output.
+        """
+        import re
+
+        if not text:
+            return text
+
+        # ── A. Fix column label: any variant of Nationalité → Pays de résidence ──
+        # Applied to both text and exec output (tables have these headers)
+        text = re.sub(r"Nationalit[eéè]s?", "Pays de résidence", text, flags=re.IGNORECASE)
+        text = text.replace("nationalité", "pays de résidence")
+        text = text.replace("nationalités", "pays de résidence")
+        text = text.replace("Nationalité", "Pays de résidence")
+        text = text.replace("Nationalités", "Pays de résidence")
+
+        if is_exec_output:
+            # exec output — fix column labels + replace NaN values
+            text = re.sub(r'\+?nan%?', 'N/A', text, flags=re.IGNORECASE)
+            text = re.sub(r'\bNaN\b', 'N/A', text)
+            return text.strip()
+
+        # ── B. Remove sentences/lines containing script/code references ──
+        # Strategy: split into sentences, filter out any that mention the internal mechanism.
+        # IMPORTANT: keep keywords specific — avoid broad words that cause false positives.
+        # "ci-dessous" alone is NOT in the list (it appears in "(chiffres clés ci-dessous)" legitimately).
+        SCRIPT_KEYWORDS = [
+            "script",            # matches "le script", "un script", "ce script"
+            "le code",           # matches "le code ci-dessous", "le code suivant"
+            "ce code",           # "ce code calcule"
+            "the code",          # English variant
+            "exécutez",          # "exécutez-le", "exécutez ce code"
+            "lancez",            # "lancez le script"
+            "run this",          # English variant
+            "calculé par le",    # "calculé par le code"
+            "le programme",      # "le programme calcule"
+            "ce programme",      # "ce programme affiche"
+            "le calcul suivant", # formal precede-code phrase
+            "voici le calcul",   # precedes code block
+            "code ci-dessous",   # compound phrase — specific
+            "script ci-dessous", # compound phrase — specific
+            "code suivant",      # "le code suivant calcule"
+            "script suivant",    # "le script suivant"
+            "voici un code",     # "voici un code qui"
+            "voici le code",     # "voici le code:"
+            "le script ci",      # "le script ci-dessous"
+            "effectue le calcul",# "effectue le calcul suivant"
+        ]
+
+        # Split by sentence-ending punctuation followed by space/newline
+        sentences = re.split(r'(?<=[.!?])\s+', text)
+        clean_sentences = []
+        for sentence in sentences:
+            lower = sentence.lower()
+            if any(kw in lower for kw in SCRIPT_KEYWORDS):
+                continue  # drop this sentence entirely
+            clean_sentences.append(sentence)
+        text = " ".join(clean_sentences)
+
+        # ── C. Strip "Dans le dataset apf_data" / "Dans le dataset X" ──
+        text = re.sub(r"(?i)dans le dataset\s+\S+[,.]?\s*", "", text)
+
+        # ── D. Strip label lines (📋 Résultats:, etc.) ──
+        text = re.sub(r"(?im)^[📋📊✅]\s*(résultats?|results?|analyse)\s*:?\s*$\n?", "", text)
+        text = re.sub(r"(?im)^(résultats?\s*:)\s*$\n?", "", text)
+
+        # ── E. Strip PART N — labels ──
+        text = re.sub(r"(?m)^PART\s+\d+\s*[—–\-]+\s*[^\n]*\n?", "", text)
+
+        # ── F. Collapse multiple blank lines ──
+        text = re.sub(r"\n{3,}", "\n\n", text)
+
+        # ── G. Discard text containing unresolved Python f-string placeholders ──
+        # Pattern: {variable_name:format_spec} e.g. {total:,} {pct_change:+.1%} {fr:,}
+        # These appear when the model writes its narrative with Python format strings
+        # instead of actual computed values. The exec_output has the real values.
+        if re.search(r'\{[a-z_][a-z_0-9]*:[^}]{1,20}\}', text):
+            return ""  # suppress — exec_output will display the real numbers
+
+        return text.strip()
+
     def _format_success(self, assistant_message: str, exec_result: Dict) -> str:
         """Format a successful execution response."""
         parts = []
 
         text_part = self._extract_text(assistant_message)
         if text_part:
-            parts.append(text_part)
+            text_part = self._clean_response_text(text_part, is_exec_output=False)
+            if text_part:
+                parts.append(text_part)
 
         if exec_result.get("output"):
             output = exec_result["output"].strip()
             if output:
-                parts.append(f"\n📋 Results:\n{output}")
+                # Strip file path lines
+                clean_lines = [
+                    line for line in output.split("\n")
+                    if not ((".html" in line or os.sep in line)
+                            and any(c in line for c in ["charts/", "charts\\", "chart_", ".html"]))
+                ]
+                output = "\n".join(clean_lines).strip()
+                # Fix column labels in exec output
+                output = self._clean_response_text(output, is_exec_output=True)
+            if output:
+                parts.append(f"\n{output}")
 
         if exec_result.get("chart_path"):
             parts.append(f"\n📊 Chart: {exec_result['chart_path']}")
 
-        return "\n".join(parts) if parts else "✅ Analysis complete."
+        return "\n".join(parts) if parts else "✅ Analyse terminée."
 
     # ──────────────────────────────────────────────────────────────────────
     # Main Chat — Thread-safe
@@ -820,8 +1011,13 @@ class DataAnalyticsAgent(BaseAgent):
         assistant_message = self._call_llm()
 
         if assistant_message is None:
+            # Connection errors are transient — retry the full LLM call once
+            logger.warning("Analytics LLM returned None — retrying full call...")
+            assistant_message = self._call_llm()
+
+        if assistant_message is None:
             self._pop_last_user_message()
-            return "⚠️ No response. Please rephrase your question."
+            return "⚠️ Impossible de joindre le service d'analyse. Veuillez réessayer dans quelques instants."
 
         # ── Store clean user message in history (not augmented) ──
         self.conversation_history[-1] = {
@@ -864,6 +1060,7 @@ class DataAnalyticsAgent(BaseAgent):
 
             if fixed_response is None:
                 logger.warning("Fix attempt %d: no LLM response", attempt)
+                self.conversation_history.pop()  # rollback orphan user message
                 continue
 
             self.conversation_history.append({
@@ -873,6 +1070,8 @@ class DataAnalyticsAgent(BaseAgent):
             fixed_code = self._extract_code(fixed_response)
             if not fixed_code:
                 logger.warning("Fix attempt %d: no code block in response", attempt)
+                self.conversation_history.pop()  # rollback assistant (no code)
+                self.conversation_history.pop()  # rollback user fix_msg
                 continue
 
             logger.info("Re-executing (attempt %d/%d)...", attempt + 1, MAX_CODE_RETRIES + 1)
@@ -893,6 +1092,126 @@ class DataAnalyticsAgent(BaseAgent):
             f"⚠️ Code execution failed after {MAX_CODE_RETRIES + 1} attempts: "
             f"{exec_result.get('error', 'Unknown error')}"
         )
+
+    # ──────────────────────────────────────────────────────────────────────
+    # Streaming Chat (SSE)
+    # ──────────────────────────────────────────────────────────────────────
+
+    def stream_chat(self, user_message: str):
+        """
+        Stream the analytics response as Server-Sent Events.
+
+        Yields dicts that the caller should JSON-encode and send as SSE:
+            {'type': 'token',   'text': '...'}   – partial LLM text
+            {'type': 'status',  'text': '...'}   – phase label
+            {'type': 'output',  'text': '...'}   – code execution output
+            {'type': 'chart',   'url':  '...'}   – chart URL
+            {'type': 'done',    'meta': {...}}    – final metadata
+            {'type': 'error',   'text': '...'}   – fatal error
+        """
+        import json as _json
+
+        with self._lock:
+            yield {"type": "status", "text": "Analyse en cours…"}
+
+            # ── Web context (optional) ──
+            web_context = None
+            if self._needs_web_search(user_message):
+                web_context = self._get_web_context(user_message)
+
+            augmented = user_message
+            if web_context:
+                augmented = f"{user_message}\n\n---\n{web_context}"
+
+            self.conversation_history.append({"role": "user", "content": augmented})
+
+            # ── Stream LLM tokens ──
+            full_response = ""
+            code_started = False
+
+            for token in self._stream_llm():
+                full_response += token
+                # Once we hit the code block, stop streaming visible tokens
+                if "```python" in full_response and not code_started:
+                    code_started = True
+                    # Yield any remaining text before the code fence
+                    text_before_code = full_response.split("```python")[0]
+                    # Already streamed character by character — nothing extra needed
+                if not code_started:
+                    yield {"type": "token", "text": token}
+
+            if not full_response:
+                # Retry once on connection drop
+                yield {"type": "status", "text": "Reconnexion…"}
+                for token in self._stream_llm():
+                    full_response += token
+                    if "```python" in full_response and not code_started:
+                        code_started = True
+                    if not code_started:
+                        yield {"type": "token", "text": token}
+
+            if not full_response:
+                self._pop_last_user_message()
+                yield {"type": "error", "text": "Impossible de joindre le service d'analyse. Veuillez réessayer."}
+                return
+
+            # ── Store assistant message ──
+            self.conversation_history[-1] = {"role": "user", "content": user_message}
+            self.conversation_history.append({"role": "assistant", "content": full_response})
+
+            # ── Apply text cleanup ──
+            text_part = self._extract_text(full_response)
+            if text_part:
+                text_part = self._clean_response_text(text_part, is_exec_output=False)
+
+            # ── Execute code if present ──
+            code = self._extract_code(full_response)
+            chart_url = None
+
+            if code:
+                yield {"type": "status", "text": "Exécution du code…"}
+                exec_result = self._execute_analysis(code)
+
+                # Retry loop on code failure
+                for attempt in range(1, MAX_CODE_RETRIES + 1):
+                    if not exec_result.get("error"):
+                        break
+                    yield {"type": "status", "text": f"Correction du code (tentative {attempt})…"}
+                    fix_msg = self._build_fix_message(exec_result["error"])
+                    self.conversation_history.append({"role": "user", "content": fix_msg})
+                    fixed_response = self._call_llm()
+                    if fixed_response is None:
+                        self.conversation_history.pop()
+                        continue
+                    self.conversation_history.append({"role": "assistant", "content": fixed_response})
+                    fixed_code = self._extract_code(fixed_response)
+                    if not fixed_code:
+                        self.conversation_history.pop()
+                        self.conversation_history.pop()
+                        continue
+                    yield {"type": "status", "text": f"Ré-exécution du code…"}
+                    exec_result = self._execute_analysis(fixed_code)
+
+                # Output
+                if exec_result.get("output"):
+                    output = exec_result["output"].strip()
+                    clean_lines = [
+                        line for line in output.split("\n")
+                        if not ((".html" in line or os.sep in line)
+                                and any(c in line for c in ["charts/", "charts\\", "chart_", ".html"]))
+                    ]
+                    output = self._clean_response_text("\n".join(clean_lines).strip(), is_exec_output=True)
+                    if output:
+                        yield {"type": "output", "text": output}
+
+                if exec_result.get("chart_path"):
+                    chart_url = "/charts/" + os.path.basename(exec_result["chart_path"])
+                    yield {"type": "chart", "url": chart_url}
+
+                if exec_result.get("error"):
+                    yield {"type": "output", "text": f"⚠️ {exec_result['error']}"}
+
+            yield {"type": "done", "meta": {"chart_url": chart_url}}
 
     # ──────────────────────────────────────────────────────────────────────
     # Quick Commands
