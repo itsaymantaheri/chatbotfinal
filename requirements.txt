@@ -1,0 +1,18 @@
+# Core LLM
+openai
+
+# Vector Store (RAG)
+chromadb
+
+# Data Analytics
+pandas
+numpy
+plotly
+openpyxl
+
+# Environment
+python-dotenv
+
+# Frontend
+flask
+streamlit
